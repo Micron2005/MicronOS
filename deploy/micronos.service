@@ -1,21 +1,47 @@
-# Micron OS v0 — Alfred as part of the operating system.
-# Install: deploy/install-alfredos.sh
+# Micron OS desktop server. Install: ./deploy/install-micronos.sh core
+# Listens on 127.0.0.1 ONLY. To let other household screens reach it, opt in
+# with a drop-in override (systemctl edit micronos@USER) that adds --host 0.0.0.0
+# AND set a shell lock first.
+#
+# Locked down: the server can never gain privileges (no sudo, no setuid),
+# cannot write anywhere but the owner's home and its ad-blocker request
+# folder, and cannot touch kernel settings, modules, logs or the clock. Apps it
+# opens (Chrome, Terminal) are started by the owner's own session manager
+# (systemd-run --user), so they are not boxed in by these limits.
+# UNTESTED on real hardware in this pass: check `systemd-analyze security
+# micronos@$USER` and the journal after installing.
 [Unit]
-Description=Micron OS (shell, apps, settings; hosts an assistant if installed)
-After=network-online.target ollama.service
+Description=Micron OS desktop server (shell, apps, settings)
+After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=%i
 WorkingDirectory=/home/%i/micron-os
-Environment=MICRON_ALFRED_PATH=/home/%i/Alfred
-ExecStart=/usr/bin/python3 /home/%i/micron-os/run_server.py --config configs/desktop.toml --host 0.0.0.0
+ExecStart=/usr/bin/python3 /home/%i/micron-os/run_server.py --host 127.0.0.1
 Restart=on-failure
 RestartSec=5
-# Chat inference can take minutes on CPU; do not let systemd mistake
-# patience for death.
 TimeoutStopSec=20
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/home/%i -/var/lib/micronos/adblock-request
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
 
 [Install]
 WantedBy=default.target

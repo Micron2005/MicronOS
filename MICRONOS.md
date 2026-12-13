@@ -1,10 +1,14 @@
 # Micron OS
 
+> **Current direction (December 2026):** Micron OS ships as a desktop with
+> no AI. Alfred and the household design below are history and an optional
+> add-on, not the default. The AI apps are kept in extras/. README.md says
+> how to try it, and SECURITY.md covers the security model.
+>
 > The long game — how Micron OS owns more of the body over time until
 > almost nothing general-purpose is left underneath — is written out
 > stage by stage in OWNERSHIP.md ("the road off the distro").
 >
-> How Alfred is kept fast on local hardware is in SPEED.md.
 
 The old Alfred-OS project's north star — a real operating system with Alfred
 at its heart — carried forward on the distributed architecture, with one

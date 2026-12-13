@@ -1,9 +1,9 @@
 {
   "name": "Terminal",
-  "icon": "\u2328",
-  "version": "1.0",
-  "requires_assistant": false,
-  "external": true,
-  "launch": "terminal",
-  "description": "A real terminal. Opens the system terminal \u2014 no assistant needed."
+  "description": "The system terminal. Opens as a native Linux window.",
+  "native": {
+    "exec": ["gnome-terminal", "kgx", "konsole", "xfce4-terminal", "foot", "xterm", "x-terminal-emulator"],
+    "install_hint": "Install one with: sudo apt install foot"
+  },
+  "keywords": ["shell", "console", "command line", "bash"]
 }

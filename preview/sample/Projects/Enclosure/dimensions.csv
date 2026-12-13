@@ -1,0 +1,4 @@
+part,width_mm,depth_mm,height_mm
+plate,80,50,3
+oled_module,27.3,27.8,3.7
+oled_connector,,,

@@ -1,0 +1,63 @@
+/* Micron OS look, shared by the shell and every app.
+   Matte graphite, a little brass, readable type. Local only: no web fonts. */
+:root, html[data-theme="graphite"]{
+  --bg:#17191c; --surface:#1d2024; --surface-2:#23272c; --surface-3:#2a2f35;
+  --line:#2e3338; --line-strong:#3d434a;
+  --ink:#e8e5de; --ink-dim:#a29e94; --ink-faint:#75716a;
+  --accent:#c2a46a; --accent-ink:#17150f; --danger:#d0806f; --ok:#9db58f;
+  --shadow:0 18px 48px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.35);
+  --focus:0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Noto Sans","Ubuntu",sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono","DejaVu Sans Mono",Consolas,monospace;
+  --radius:7px; --speed:140ms;
+  color-scheme:dark;
+  /* aliases older apps use */
+  --panel:var(--surface); --dim:var(--ink-dim);
+}
+html[data-theme="paper"]{
+  --bg:#f2f0eb; --surface:#fbfaf7; --surface-2:#ebe8e1; --surface-3:#e1ddd4;
+  --line:#dcd7cd; --line-strong:#c4beb2;
+  --ink:#1f1d1a; --ink-dim:#5c584f; --ink-faint:#8a857b;
+  --accent:#8a6d36; --accent-ink:#fbfaf7; --danger:#a04a38; --ok:#4f6b45;
+  --shadow:0 16px 40px rgba(40,30,10,.18), 0 2px 6px rgba(40,30,10,.12);
+  color-scheme:light;
+}
+html[data-motion="reduce"]{ --speed:0ms; }
+@media (prefers-reduced-motion: reduce){ :root{ --speed:0ms; } }
+
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:0.875rem/1.5 var(--sans);
+  -webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus{outline:none}
+:focus-visible{box-shadow:var(--focus);border-radius:4px}
+
+.btn{display:inline-flex;align-items:center;gap:.45rem;background:var(--surface-2);
+  border:1px solid var(--line-strong);border-radius:5px;padding:.34rem .75rem;cursor:pointer;
+  transition:border-color var(--speed),background var(--speed)}
+.btn:hover:not(:disabled){border-color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.primary:hover:not(:disabled){filter:brightness(1.08)}
+.btn.danger{color:var(--danger)}
+.btn.ghost{background:none;border-color:transparent}
+.btn.ghost:hover:not(:disabled){background:var(--surface-2);border-color:var(--line)}
+.input,select.input{background:var(--bg);border:1px solid var(--line-strong);border-radius:5px;
+  padding:.36rem .6rem;min-width:0}
+.input:focus{border-color:var(--accent)}
+.muted{color:var(--ink-dim)} .faint{color:var(--ink-faint)}
+.mono{font-family:var(--mono)}
+.toolbar{display:flex;align-items:center;gap:.4rem;padding:.5rem .65rem;
+  border-bottom:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.statusbar{padding:.3rem .75rem;border-top:1px solid var(--line);color:var(--ink-dim);
+  font-size:.78rem;background:var(--surface);display:flex;gap:1rem;min-height:1.9rem;align-items:center}
+.ico{display:inline-block;width:1.15rem;height:1.15rem;flex:none;background:currentColor;
+  -webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+.note{border:1px solid var(--line);border-left:3px solid var(--ink-faint);border-radius:5px;
+  padding:.55rem .75rem;background:var(--surface-2);color:var(--ink-dim);font-size:.82rem}
+.note.warn{border-left-color:var(--accent)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--surface-3);border-radius:6px;border:2px solid var(--bg)}
+::-webkit-scrollbar-track{background:transparent}

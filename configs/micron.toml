@@ -1,10 +1,14 @@
-# Micron OS's own configuration (the house; no assistant required to read it)
+# Micron OS's own configuration.
+#
+# Micron OS ships with NO assistant. The desktop, Files, Settings and every
+# preinstalled app work without one. An assistant is a separate program the
+# owner may choose to install; it is never set up on first boot.
 
 [assistant]
-# The assistant is whatever YOU installed. Name the provider module here.
-# Alfred is the reference: his repo cloned to ~/Alfred provides
-# "alfred.provider". Bring your own AI: implement assistant_api.py's
-# AssistantProvider in your module, put it on the path (or set `path`),
-# and name it here. Micron OS hosts whoever this says.
-module = "alfred.provider"
-path = "~/Alfred"          # added to sys.path if the module is not importable
+# Leave empty: no assistant (the default, and what the preview always uses).
+module = ""
+# Opt-in example (Alfred, from his own repository, cloned to ~/Alfred):
+#   module = "alfred.provider"
+#   path   = "~/Alfred"
+# Any module implementing assistant_api.AssistantProvider works the same way.
+# If the named assistant fails to start, Micron OS logs why and keeps running.

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400">
+  <rect width="640" height="400" fill="#1d2024"/>
+  <g fill="none" stroke="#c2a46a" stroke-width="3">
+    <rect x="120" y="90" width="400" height="220" rx="10"/>
+    <circle cx="150" cy="120" r="9"/><circle cx="490" cy="120" r="9"/>
+    <circle cx="150" cy="280" r="9"/><circle cx="490" cy="280" r="9"/>
+    <rect x="250" y="150" width="140" height="90" stroke="#9aaebf"/>
+  </g>
+  <text x="320" y="355" fill="#a29e94" font-family="Segoe UI, sans-serif" font-size="18" text-anchor="middle">Mounting plate, 80 x 50 mm (sample picture)</text>
+</svg>

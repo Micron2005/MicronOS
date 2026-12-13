@@ -1,0 +1,34 @@
+# Weekly refresh of the ad and tracker blocklist in /etc/hosts (only if on).
+# Runs the ROOT-OWNED copy in /usr/local/lib/micronos, never the repo copy.
+# Sandboxed: may write /etc (to swap /etc/hosts atomically) and its cache.
+[Unit]
+Description=Micron OS ad blocker: refresh the blocklist
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/micronos/micron_adblock.py update
+BindReadOnlyPaths=/var/lib/micronos/adblock-request
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/etc /var/lib/micronos/adblock
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0022

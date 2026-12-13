@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Stand-in for BlueZ's bluetoothctl: just the commands Micron OS uses."""
+import sys; sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from _state import load, save, log_argv, die
+log_argv()
+st = load("bt", {"powered": True, "dev": {
+    "AA:BB:CC:00:00:01": {"name": "Desk Speaker", "paired": True, "connected": False}}})
+NEARBY = {"AA:BB:CC:00:00:02": "Headphones", "AA:BB:CC:00:00:03": "Keyboard K3"}
+a = sys.argv[1:]
+if a[:2] == ["--timeout", "8"]: a = a[2:]
+if a == ["show"]:
+    print("Controller 11:22:33:44:55:66 (public)\n\tName: micron\n\tPowered: " + ("yes" if st["powered"] else "no"))
+elif a[:1] == ["power"]:
+    st["powered"] = a[1] == "on"; save("bt", st); print(f"Changing power {a[1]} succeeded")
+elif a[:1] == ["devices"]:
+    want = a[1] if len(a) > 1 else None
+    for addr, d in st["dev"].items():
+        if want == "Paired" and not d["paired"]: continue
+        if want == "Connected" and not d["connected"]: continue
+        print(f"Device {addr} {d['name']}")
+elif a == ["scan", "on"]:
+    if not st["powered"]: die("Failed to start discovery: org.bluez.Error.NotReady")
+    for addr, n in NEARBY.items():
+        st["dev"].setdefault(addr, {"name": n, "paired": False, "connected": False})
+    save("bt", st); print("Discovery started")
+elif len(a) == 2 and a[0] in ("pair", "trust", "connect", "disconnect", "remove"):
+    cmd, addr = a
+    d = st["dev"].get(addr)
+    if not d: die(f"Device {addr} not available")
+    if cmd == "pair": d["paired"] = True
+    elif cmd == "connect":
+        if not d["paired"]: die("Failed to connect: org.bluez.Error.Failed")
+        d["connected"] = True
+    elif cmd == "disconnect": d["connected"] = False
+    elif cmd == "remove": del st["dev"][addr]
+    save("bt", st); print(f"{cmd} successful")
+else:
+    die("bluetoothctl: unsupported: " + " ".join(a), 2)

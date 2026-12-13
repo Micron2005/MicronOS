@@ -1,0 +1,7 @@
+Welcome to the Micron OS preview.
+
+Everything in this workspace is sample data in a disposable folder
+(.preview/home inside the MicronOS checkout). Rename it, copy it, move it,
+send it to the Trash -- none of it touches your real files.
+
+Reset it any time:  python tools/preview.py reset

@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+import sys; sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from _state import load, save, log_argv, die
+log_argv()
+st = load("sound", {"vol": 0.40, "muted": False})
+a = sys.argv[1:]
+if a[:1] == ["get-volume"]:
+    print(f"Volume: {st['vol']:.2f}" + (" [MUTED]" if st["muted"] else ""))
+elif a[:1] == ["set-volume"]:
+    st["vol"] = float(a[2]); save("sound", st)
+elif a[:1] == ["set-mute"]:
+    st["muted"] = (not st["muted"]) if a[2] == "toggle" else a[2] == "1"; save("sound", st)
+else:
+    die("wpctl: unknown command")

@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Micron OS server: shell, apps, settings, lock. A complete OS surface
-with NO assistant required. If one is installed (Alfred is the reference),
-it is hosted in-process and the assistant surfaces light up.
+"""Micron OS server: shell, apps, files, settings, lock. A complete OS
+surface with NO assistant. The default configuration hosts none; an
+assistant is opt-in (configs/micron.toml) and lives in its own repository.
 
-    python3 run_server.py --config configs/desktop.toml --port 8710
-
-Wraps the same Alfred core that run_core.py drives, behind a small HTTP API,
-and serves the Micron OS shell at http://localhost:8710. The REPL keeps
-working; this is an additional interface, not a replacement.
+    python3 run_server.py                 # desktop on http://127.0.0.1:8710
+    python3 run_server.py --preview       # browser preview: no native actions
+    python3 tools/preview.py start        # the sandboxed preview (see README)
 
 Standard library only, on purpose: the shell server is part of the OS's
 spine, and the spine should not acquire dependencies. The HTTP server runs
@@ -45,10 +43,13 @@ except ImportError:      # py<3.11
 from pathlib import Path as _P
 
 def _load_provider_factory():
+    # MICRON_ASSISTANT_MODULE, when SET (even to ""), wins over the config
+    # file: "" means "no assistant", which is how the preview guarantees a
+    # clean desktop even on a machine that has Alfred cloned.
     module = _os.environ.get("MICRON_ASSISTANT_MODULE")
     path = _os.environ.get("MICRON_ASSISTANT_PATH")
     cfg_file = _P(__file__).parent / "configs" / "micron.toml"
-    if (not module) and _toml and cfg_file.exists():
+    if module is None and _toml and cfg_file.exists():
         try:
             data = _toml.loads(cfg_file.read_text())
             module = (data.get("assistant") or {}).get("module")
@@ -73,12 +74,18 @@ _PROVIDER_FACTORY, _PROVIDER_MODULE = _load_provider_factory()
 ASSISTANT = _PROVIDER_FACTORY is not None
 
 import micron_lock as shell_lock
+import micron_files
+import micron_system
+import micron_security
+import micron_adblock
+import micron_hardware
 
-log = logging.getLogger("alfred.server")
-SHELL = Path(__file__).parent / "shell" / "index.html"
-LOGIN_HTML = (Path(__file__).parent / "shell" / "login.html").read_text() \
-    if (Path(__file__).parent / "shell" / "login.html").exists() else "<h1>Micron OS locked</h1>"
-APPS_DIR = Path(__file__).parent / "apps"
+log = logging.getLogger("micron.server")
+SHELL_DIR = Path(__file__).parent / "shell"
+SHELL = SHELL_DIR / "index.html"
+LOGIN_HTML = (SHELL_DIR / "login.html").read_text(encoding="utf-8") \
+    if (SHELL_DIR / "login.html").exists() else "<h1>Micron OS locked</h1>"
+APPS_DIR = micron_system.APPS_DIR
 APPDATA_DIR = Path("~/.alfred/appdata").expanduser()
 INBOX_DIR = Path("~/.alfred/inbox").expanduser()
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -103,6 +110,7 @@ class Bridge:
         self.provider = provider          # None: Micron OS standalone
         self.loop = loop
         self.default_project = None
+        self.assistant_error = None       # why an installed assistant isn't running
 
     # legacy alias used by a few endpoints
     @property
@@ -148,6 +156,8 @@ class Bridge:
                 "assistant_name": getattr(self.provider, "name", None),
                 "pending_actions": [], "nodes": [], "workers": [],
                 "projects": [], "notices": [], "default_project": None}
+        if self.assistant_error:
+            base["assistant_error"] = self.assistant_error
         if self.provider is None:
             return base
         try:
@@ -157,13 +167,208 @@ class Bridge:
             base["status_error"] = str(exc)
         return base
 
-        future = asyncio.run_coroutine_threadsafe(_gather(), self.loop)
-        return future.result(timeout=15)
+
+# ---- the desktop's own API (no assistant involved) --------------------------
+# GET handlers take the query dict; POST handlers take the JSON body. Each
+# returns a JSON-able dict (or (bytes, mime) for raw files) or raises; the
+# handler maps exceptions to honest status codes.
+
+_BRIDGE: "Bridge | None" = None
+_SERVING = {"host": "127.0.0.1", "loopback_only": True}   # set in main()
 
 
-def make_handler(bridge: Bridge):
+def _security(q: dict) -> dict:
+    st = micron_system.load_settings()
+    return {"report": micron_security.report(
+                loopback_only=_SERVING["loopback_only"], host=_SERVING["host"],
+                preview=micron_system.PREVIEW, lock_set=shell_lock.is_set(),
+                auto_lock_minutes=st.get("auto_lock_minutes", 10),
+                adblock=micron_system.adblock_state()),
+            "events": micron_security.recent(40)}
+
+
+def _apps_view(_q=None) -> dict:
+    has_assistant = bool(_BRIDGE and _BRIDGE.provider is not None)
+    apps = [a for a in micron_system.list_apps()
+            if not a.get("requires_assistant") or has_assistant]
+    return {"apps": apps, "uninstalled": micron_system.list_uninstalled()}
+
+
+def _setup_required() -> bool:
+    """First boot: no password yet and setup never finished. An install that
+    already has a password counts as set up (and is marked so)."""
+    if not micron_system.first_boot_gate() or micron_system.setup_done():
+        return False
+    if shell_lock.is_set():
+        micron_system.mark_setup_done()
+        return False
+    return True
+
+
+def _auto_lock_s() -> int:
+    try:
+        return int(micron_system.load_settings().get("auto_lock_minutes", 10)) * 60
+    except Exception:
+        return 600
+
+
+GET_ROUTES = {
+    "/api/adblock": lambda q: micron_system.adblock_state(),
+    "/api/security": _security,
+    "/api/apps": _apps_view,
+    "/api/files/list": lambda q: micron_files.list_dir(q.get("path", "")),
+    "/api/files/read": lambda q: micron_files.read_file(q.get("path", "")),
+    "/api/files/raw": lambda q: micron_files.raw_file(q.get("path", "")),
+    "/api/files/trash": lambda q: micron_files.trash_list(),
+    "/api/settings": lambda q: micron_system.load_settings(),
+    "/api/system": lambda q: dict(micron_system.system_info(),
+                                  assistant=bool(_BRIDGE and _BRIDGE.provider is not None)),
+    "/api/projects": lambda q: {"projects": micron_system.list_projects()},
+    "/api/hardware": lambda q: micron_hardware.overview(),
+    "/api/wifi/networks": lambda q: micron_hardware.wifi_networks(rescan=q.get("rescan") != "0"),
+    "/api/bluetooth/devices": lambda q: micron_hardware.bluetooth_devices(scan=q.get("scan") == "1"),
+}
+
+POST_ROUTES = {
+    "/api/adblock": micron_system.adblock_request,
+    "/api/session/ping": lambda b: {"ok": True},     # activity; auth already checked
+    "/api/files/write": lambda b: micron_files.write_file(b.get("path", ""), str(b.get("text", ""))),
+    "/api/files/mkdir": lambda b: micron_files.make_dir(b.get("parent", ""), b.get("name", "")),
+    "/api/files/rename": lambda b: micron_files.rename(b.get("path", ""), b.get("name", "")),
+    "/api/files/copy": lambda b: micron_files.copy(b.get("path", ""), b.get("dest", "")),
+    "/api/files/move": lambda b: micron_files.move(b.get("path", ""), b.get("dest", "")),
+    "/api/files/trash": lambda b: micron_files.trash(b.get("path", "")),
+    "/api/files/restore": lambda b: micron_files.trash_restore(b.get("id", "")),
+    "/api/files/open-native": lambda b: micron_system.open_with_system(
+        micron_files._safe(b.get("path", ""))),
+    "/api/settings": lambda b: micron_system.update_settings(b),
+    "/api/apps/launch": lambda b: micron_system.launch_native(b.get("id", "")),
+    "/api/apps/uninstall": lambda b: micron_system.uninstall_app(b.get("id", "")),
+    "/api/apps/restore": lambda b: micron_system.restore_app(b.get("id", "")),
+    "/api/system/volume": lambda b: micron_system.set_volume(b.get("volume")),
+    "/api/system/volume/step": lambda b: micron_hardware.step_volume(b.get("delta")),
+    "/api/system/mute": lambda b: micron_hardware.toggle_mute(),
+    "/api/system/brightness": lambda b: micron_hardware.set_brightness(b.get("percent")),
+    "/api/system/brightness/step": lambda b: micron_hardware.step_brightness(b.get("delta")),
+    "/api/wifi/power": lambda b: micron_hardware.set_wifi_enabled(b.get("on")),
+    "/api/wifi/connect": lambda b: micron_hardware.wifi_connect(b.get("ssid"), b.get("password")),
+    "/api/wifi/disconnect": lambda b: micron_hardware.wifi_disconnect(),
+    "/api/wifi/forget": lambda b: micron_hardware.wifi_forget(b.get("ssid")),
+    "/api/bluetooth/power": lambda b: micron_hardware.set_bluetooth_powered(b.get("on")),
+    "/api/bluetooth/action": lambda b: micron_hardware.bluetooth_action(b.get("action"), b.get("address")),
+    "/api/projects/save": lambda b: micron_system.save_project(b),
+    "/api/projects/delete": lambda b: micron_system.delete_project(b.get("name", "")),
+    "/api/wallpaper/clear": lambda b: _clear_wallpaper(),
+}
+
+
+def _clear_wallpaper() -> dict:
+    WALLPAPER.unlink(missing_ok=True)
+    WALLPAPER_MIME.unlink(missing_ok=True)
+    return {"cleared": True}
+
+
+LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
+
+# script-src 'self' with no 'unsafe-inline': only script FILES served by this
+# server ever run, so injected markup cannot carry code. Trusted Types close
+# the DOM sinks (innerHTML, script.src, javascript: URLs) on top of that.
+CSP = ("default-src 'self'; script-src 'self'; "
+       "require-trusted-types-for 'script'; trusted-types micron; "
+       "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "media-src 'self' blob:; connect-src 'self'; frame-src 'self'; "
+       "frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
+RAW_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+
+
+class _LoginThrottle:
+    """Five wrong passwords, then the door waits: 5s, 10s, 20s ... up to
+    5 minutes. Slows guessing to a crawl; the owner is never locked out for
+    good (a correct password after the wait always works)."""
+
+    def __init__(self) -> None:
+        self.fails, self.until = 0, 0.0
+        self._lock = threading.Lock()
+
+    def retry_after(self) -> int:
+        import time as _t
+        with self._lock:
+            return max(0, int(self.until - _t.time() + 0.999))
+
+    def failed(self) -> None:
+        import time as _t
+        with self._lock:
+            self.fails += 1
+            if self.fails >= 5:
+                self.until = _t.time() + min(300, 5 * 2 ** (self.fails - 5))
+
+    def reset(self) -> None:
+        with self._lock:
+            self.fails, self.until = 0, 0.0
+
+
+_LOGIN = _LoginThrottle()
+
+
+def _hostname(netloc: str) -> str:
+    """'localhost:8710' / '[::1]:8710' -> 'localhost' / '::1' (lowercase)."""
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit("//" + netloc).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def make_handler(bridge: Bridge, loopback_only: bool = True):
     class Handler(BaseHTTPRequestHandler):
         server_version = "MicronOS/0.1"
+
+        # ---- cross-site defences ------------------------------------------
+        # The server listens on localhost, but every web page the owner opens
+        # runs in a browser on that same machine. Without these checks any
+        # site could POST to /api/files/write or /api/power. Non-browser
+        # clients (curl, scripts) send no Origin and are unaffected.
+
+        def _bad_host(self) -> bool:
+            """DNS rebinding: evil.example re-pointed at 127.0.0.1 arrives
+            with Host: evil.example. When bound to loopback, only loopback
+            names are ours."""
+            if not loopback_only:
+                return False
+            return _hostname(self.headers.get("Host", "")) not in LOOPBACK_NAMES
+
+        def _cross_site(self) -> bool:
+            """True when the browser says this request came from another
+            site. Browsers always send Origin on cross-origin POSTs; a
+            sandboxed or opaque origin sends the literal 'null'."""
+            origin = self.headers.get("Origin")
+            if origin is not None:
+                if origin == "null":
+                    return True
+                from urllib.parse import urlsplit
+                try:
+                    netloc = urlsplit(origin).netloc.lower()
+                except ValueError:
+                    return True
+                return netloc != self.headers.get("Host", "").lower()
+            site = self.headers.get("Sec-Fetch-Site")
+            return site not in (None, "same-origin", "none")
+
+        def _refuse(self) -> None:
+            self._json(403, {"error": "cross-site request refused"})
+
+        def end_headers(self) -> None:
+            # Every response carries the same armour. connect-src 'self' means
+            # even injected script cannot send data anywhere but this machine;
+            # frame-ancestors stops other sites framing the shell (clickjacking).
+            self.send_header("Content-Security-Policy", getattr(self, "_csp", None) or CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
+            super().end_headers()
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -176,16 +381,90 @@ def make_handler(bridge: Bridge):
         def _json(self, code: int, payload: dict) -> None:
             self._send(code, json.dumps(payload).encode(), "application/json")
 
-        def _authed(self) -> bool:
-            return shell_lock.token_valid(shell_lock.cookie_from(self.headers))
+        def _authed(self, touch: bool = True) -> bool:
+            return shell_lock.token_valid(shell_lock.cookie_from(self.headers),
+                                          _auto_lock_s(), touch=touch)
+
+        def _other_user(self) -> bool:
+            """127.0.0.1 is shared by every account on the computer. On Linux
+            the kernel says which account owns the client socket; anyone but
+            the owner is refused. If the owner cannot be found, refuse too."""
+            if not (loopback_only and micron_security.peer_check_applies()):
+                return False
+            uid = micron_security.peer_uid(self.client_address[1],
+                                           self.server.server_address[1])
+            if uid == _os.getuid():
+                return False
+            micron_security.log_event("refused", "another account tried to connect",
+                                      uid=uid if uid is not None else "unknown", path=self.path)
+            return True
+
+        def _gate(self) -> bool:
+            """The checks every request passes first. True = refused."""
+            if self._other_user():
+                self._json(403, {"error": "only the owner's account may connect"}); return True
+            if self._bad_host():
+                micron_security.log_event("refused", "unknown Host header (DNS rebinding?)",
+                                          host=self.headers.get("Host", ""), path=self.path)
+                self._refuse(); return True
+            return False
+
+        def _error(self, exc: Exception) -> None:
+            """Map an OS-level failure to an honest HTTP status."""
+            if isinstance(exc, FileExistsError):
+                code = 409
+            elif isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+                code = 404
+            elif isinstance(exc, PermissionError):
+                code = 409          # e.g. "needs the Linux session"
+            elif isinstance(exc, (ValueError, IsADirectoryError, TypeError, KeyError)):
+                code = 400
+            else:
+                log.exception("request failed")
+                code = 500
+            self._json(code, {"error": str(exc) or type(exc).__name__})
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            if length > 2 * 1024 * 1024:
+                raise ValueError("request too large")
+            data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError("expected a JSON object")
+            return data
 
         def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
+            self._csp = None
+            if self._gate():
+                return
+            if self.path == "/api/session":
+                self._json(200, {"setup": _setup_required(),
+                                 "required": micron_system.first_boot_gate(),
+                                 "locked": shell_lock.is_set(),
+                                 "authed": shell_lock.is_set() and self._authed(touch=False),
+                                 "idle_s": _auto_lock_s()})
+                return
             if self.path == "/api/health":
                 self._json(200, {"ok": True, "locked": shell_lock.is_set()})
+                return
+            if _setup_required():
+                # First boot: only the "create your password" screen exists.
+                if self.path in {"/", "/index.html"}:
+                    self._send(200, (SHELL_DIR / "setup.html").read_bytes(), "text/html; charset=utf-8")
+                elif self.path in {"/shell/setup.js", "/shell/micron-app.css"}:
+                    f = SHELL_DIR / self.path.removeprefix("/shell/")
+                    self._send(200, f.read_bytes(),
+                               MIME_BY_EXT.get(f.suffix, "application/octet-stream"))
+                else:
+                    self._json(403, {"error": "setup", "detail": "create a password first"})
                 return
             if shell_lock.is_set() and not self._authed():
                 if self.path in {"/", "/index.html"}:
                     self._send(200, LOGIN_HTML.encode(), "text/html; charset=utf-8")
+                elif self.path in {"/shell/login.js", "/shell/micron-app.css"}:
+                    f = SHELL_DIR / self.path.removeprefix("/shell/")
+                    self._send(200, f.read_bytes(),
+                               MIME_BY_EXT.get(f.suffix, "application/octet-stream"))
                 else:
                     self._json(401, {"error": "locked"})
                 return
@@ -199,36 +478,32 @@ def make_handler(bridge: Bridge):
                     self._json(200, bridge.status())
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
-            elif self.path.startswith("/api/files/list"):
-                import micron_files, urllib.parse as _up
-                q = _up.parse_qs(_up.urlparse(self.path).query)
+            elif self.path.split("?")[0] in GET_ROUTES:
+                import urllib.parse as _up
+                q = {k: v[0] for k, v in _up.parse_qs(_up.urlparse(self.path).query).items()}
                 try:
-                    self._json(200, micron_files.list_dir(q.get("path", [""])[0]))
+                    result = GET_ROUTES[self.path.split("?")[0]](q)
                 except Exception as exc:
-                    self._json(400, {"error": str(exc)})
-            elif self.path.startswith("/api/files/read"):
-                import micron_files, urllib.parse as _up
-                q = _up.parse_qs(_up.urlparse(self.path).query)
+                    self._error(exc); return
+                if isinstance(result, tuple):          # (bytes, mime): raw file
+                    # A user file is data, never code: an SVG or HTML file
+                    # opened directly runs in a sandbox with no script.
+                    self._csp = RAW_CSP
+                    self._send(200, result[0], result[1])
+                else:
+                    self._json(200, result)
+            elif self.path.startswith("/shell/"):
+                # Shared look for apps (micron-app.css / .js), jailed to shell/.
+                rel = self.path.split("?")[0].removeprefix("/shell/")
+                target = (SHELL_DIR / rel).resolve()
                 try:
-                    self._json(200, micron_files.read_file(q.get("path", [""])[0]))
-                except Exception as exc:
-                    self._json(404, {"error": str(exc)})
-            elif self.path == "/api/apps":
-                # An app is a folder in apps/ with an app.json. That is the
-                # entire registry — no database, no build step. Delete the
-                # folder and the app has never existed.
-                apps = []
-                if APPS_DIR.is_dir():
-                    for d in sorted(APPS_DIR.iterdir()):
-                        manifest = d / "app.json"
-                        if d.is_dir() and manifest.exists():
-                            try:
-                                meta = json.loads(manifest.read_text())
-                                meta["id"] = d.name
-                                apps.append(meta)
-                            except Exception:
-                                continue
-                self._json(200, {"apps": apps})
+                    target.relative_to(SHELL_DIR.resolve())
+                except ValueError:
+                    self._json(404, {"error": "no such file"}); return
+                if not target.is_file():
+                    self._json(404, {"error": "no such file"}); return
+                mime = MIME_BY_EXT.get(target.suffix.lower(), "application/octet-stream")
+                self._send(200, target.read_bytes(), mime)
             elif self.path.startswith("/apps/"):
                 # Static serving, jailed to the apps directory.
                 raw = self.path.split("?")[0].removeprefix("/apps/")
@@ -262,7 +537,7 @@ def make_handler(bridge: Bridge):
                             if WALLPAPER_MIME.exists() else "image/jpeg")
                     self._send(200, WALLPAPER.read_bytes(), mime)
                 else:
-                    self._json(404, {"error": "no wallpaper set"})
+                    self._send(204, b"", "text/plain")    # none set: plain graphite
             elif self.path == "/api/health":
                 self._json(200, {"ok": True})
             else:
@@ -270,11 +545,61 @@ def make_handler(bridge: Bridge):
 
         def do_POST(self) -> None:  # noqa: N802
             import re as _re
+            if self._gate():
+                return
+            if self._cross_site():
+                micron_security.log_event("refused", "request from another website",
+                                          origin=self.headers.get("Origin", "?"), path=self.path)
+                self._refuse(); return
+            if self.path == "/api/setup":
+                # First boot: the owner creates the password. Works exactly
+                # once; afterwards the password is changed in Settings, which
+                # needs the current one.
+                if not _setup_required():
+                    self._json(409, {"error": "setup is already done"}); return
+                try:
+                    body = self._body()
+                    pw = body.get("password", "")
+                    if not isinstance(pw, str) or pw != body.get("confirm"):
+                        self._json(400, {"error": "the two passwords do not match"}); return
+                    minutes = body.get("auto_lock_minutes", 10)
+                    shell_lock.set_password(pw)       # 8-1024 characters, or ValueError
+                    try:
+                        micron_system.update_settings({"auto_lock_minutes": minutes})
+                    except ValueError:
+                        pass                          # keep the default (10 minutes)
+                    micron_system.mark_setup_done()
+                    micron_security.log_event("setup-complete", "password created on first boot")
+                    out = json.dumps({"ok": True}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Set-Cookie", f"mos_session={shell_lock.issue_token()}; "
+                                     "HttpOnly; SameSite=Strict; Path=/")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers(); self.wfile.write(out)
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if _setup_required():
+                self._json(403, {"error": "setup", "detail": "create a password first"}); return
             if self.path == "/api/login":
                 try:
+                    wait = _LOGIN.retry_after()
+                    if wait:
+                        micron_security.log_event("login-throttled", f"wait {wait}s")
+                        self._json(429, {"error": f"too many wrong passwords; try again in {wait}s",
+                                         "retry_after": wait}); return
                     length = int(self.headers.get("Content-Length", "0"))
                     body = json.loads(self.rfile.read(length) or b"{}")
-                    if shell_lock.verify(body.get("password", "")):
+                    if not shell_lock.verify(body.get("password", "")):
+                        _LOGIN.failed()
+                        micron_security.log_event("login-failed", "wrong password")
+                        self._json(401, {"error": "wrong password"}); return
+                    _LOGIN.reset()
+                    micron_security.log_event("unlocked", "correct password")
+                    if True:
                         token = shell_lock.issue_token()
                         self.send_response(200)
                         self.send_header("Content-Type", "application/json")
@@ -283,30 +608,53 @@ def make_handler(bridge: Bridge):
                         out = json.dumps({"ok": True}).encode()
                         self.send_header("Content-Length", str(len(out)))
                         self.end_headers(); self.wfile.write(out)
-                    else:
-                        self._json(401, {"error": "wrong password"})
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/logout":
+                shell_lock.revoke(shell_lock.cookie_from(self.headers))   # really ends it
+                if shell_lock.is_set():
+                    micron_security.log_event("locked", "lock requested")
                 self.send_response(200)
                 self.send_header("Set-Cookie",
                     "mos_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
                 self.send_header("Content-Length", "0"); self.end_headers()
                 return
             if self.path == "/api/setlock":
+                # Changing or removing the lock needs the CURRENT password, so
+                # someone at an unlocked screen cannot take the lock off.
                 if shell_lock.is_set() and not self._authed():
                     self._json(401, {"error": "locked"}); return
                 try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    body = json.loads(self.rfile.read(length) or b"{}")
+                    body = self._body()
                     pw = body.get("password", "")
+                    if shell_lock.is_set():
+                        wait = _LOGIN.retry_after()
+                        if wait:
+                            self._json(429, {"error": f"too many wrong passwords; try again in {wait}s",
+                                             "retry_after": wait}); return
+                        if not shell_lock.verify(body.get("current", "")):
+                            _LOGIN.failed()
+                            micron_security.log_event("lock-change-refused", "wrong current password")
+                            self._json(403, {"error": "the current password is wrong"}); return
+                        _LOGIN.reset()
+                    if pw == "" and micron_system.first_boot_gate():
+                        self._json(409, {"error": "Micron OS always keeps a password; "
+                                                  "you can change it but not remove it"}); return
                     if pw == "":
                         shell_lock.clear_password()
-                        self._json(200, {"ok": True, "locked": False})
-                    else:
-                        shell_lock.set_password(pw)
-                        self._json(200, {"ok": True, "locked": True})
+                        micron_security.log_event("lock-removed", "")
+                        self._json(200, {"ok": True, "locked": False}); return
+                    was = shell_lock.is_set()
+                    shell_lock.set_password(pw)           # also ends every session
+                    micron_security.log_event("lock-changed" if was else "lock-set", "")
+                    out = json.dumps({"ok": True, "locked": True}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Set-Cookie", f"mos_session={shell_lock.issue_token()}; "
+                                     "HttpOnly; SameSite=Strict; Path=/")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers(); self.wfile.write(out)
                 except ValueError as exc:
                     self._json(400, {"error": str(exc)})
                 except Exception as exc:
@@ -314,6 +662,14 @@ def make_handler(bridge: Bridge):
                 return
             if shell_lock.is_set() and not self._authed():
                 self._json(401, {"error": "locked"}); return
+            if self.path in POST_ROUTES:
+                try:
+                    self._json(200, POST_ROUTES[self.path](self._body()))
+                except json.JSONDecodeError:
+                    self._json(400, {"error": "expected JSON"})
+                except Exception as exc:
+                    self._error(exc)
+                return
             if self.path == "/api/upload":
                 # Raw bytes + X-Filename header: no multipart parsing.
                 # Files land in the inbox; chat only accepts attachment
@@ -420,45 +776,43 @@ def make_handler(bridge: Bridge):
                     self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/power":
-                # Session & power from the OS's own face. shutdown/restart go
-                # through the scoped-sudo systemctl the harden role grants;
-                # logout/lock stay in userspace. loginctl is preferred (works
-                # in the cage session), systemctl is the fallback.
-                import json as _j, subprocess as _sp, shutil as _sh, os as _os
-                length = int(self.headers.get("Content-Length", "0"))
-                body = _j.loads(self.rfile.read(length) or b"{}")
-                act = body.get("action")
+                # Restart and shut down go through logind; a polkit rule from
+                # the core install role allows exactly power-off and reboot
+                # for the owner, so the service needs no sudo at all (and can
+                # run with NoNewPrivileges). The result is checked: if the
+                # system says no, the shell says no.
+                import subprocess as _sp, shutil as _sh, os as _os
+                power = micron_system.power_state()
+                if not power["available"]:
+                    # The preview must never shut down or log out the host.
+                    self._json(409, {"error": power["reason"]}); return
                 try:
-                    if act == "shutdown":
-                        _sp.Popen(["sudo", "-n", "systemctl", "poweroff"])
-                    elif act == "restart":
-                        _sp.Popen(["sudo", "-n", "systemctl", "reboot"])
-                    elif act == "logout":
-                        # end the graphical session
-                        if _sh.which("loginctl"):
-                            _sp.Popen(["loginctl", "terminate-user", _os.environ.get("USER","")])
-                        else:
-                            _sp.Popen(["pkill", "-KILL", "-u", _os.environ.get("USER","")])
-                    else:
+                    act = self._body().get("action")
+                    cmds = {"shutdown": ["systemctl", "--no-ask-password", "poweroff"],
+                            "restart": ["systemctl", "--no-ask-password", "reboot"],
+                            "logout": ["loginctl", "terminate-user", _os.environ.get("USER", "")]}
+                    if act not in cmds:
                         self._json(400, {"error": "unknown power action"}); return
-                    self._json(200, {"ok": True})
+                    if not _sh.which(cmds[act][0]):
+                        self._json(409, {"error": f"{cmds[act][0]} not found"}); return
+                    r = _sp.run(cmds[act], capture_output=True, text=True, timeout=15)
+                    if r.returncode != 0:
+                        self._json(409, {"error": (r.stderr or r.stdout).strip()[:300]
+                                         or f"{act} was refused by the system",
+                                         "hint": "the core install role adds the polkit rule "
+                                                 "that allows restart and shut down"}); return
+                    micron_security.log_event("power", act)
+                    self._json(200, {"ok": True, "requested": act})
+                except _sp.TimeoutExpired:
+                    self._json(504, {"error": f"{act} did not answer in 15 seconds"})
                 except Exception as exc:
-                    self._json(500, {"error": str(exc),
-                        "hint": "shutdown/restart need the sudo role: "
-                                "./deploy/install-micronos.sh sudo"})
-                return
-            if self.path == "/api/files/write":
-                import micron_files, json as _j
-                length = int(self.headers.get("Content-Length", "0"))
-                body = _j.loads(self.rfile.read(length) or b"{}")
-                try:
-                    self._json(200, micron_files.write_file(
-                        body.get("path", ""), body.get("text", "")))
-                except Exception as exc:
-                    self._json(400, {"error": str(exc)})
+                    self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/terminal/open":
+                # legacy route; the Terminal app now launches via /api/apps/launch
                 import shutil as _sh, subprocess as _sp
+                if not micron_system.is_linux_session():
+                    self._json(409, {"error": micron_system.native_reason()}); return
                 term = next((t for t in ("gnome-terminal","konsole","xterm","x-terminal-emulator")
                              if _sh.which(t)), None)
                 if not term:
@@ -534,31 +888,60 @@ def make_handler(bridge: Bridge):
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/desktop.toml")
+    ap.add_argument("--config", default=None, help="(legacy; unused)")
     ap.add_argument("--port", type=int, default=8710)
     ap.add_argument("--host", default="127.0.0.1",
-                    help="0.0.0.0 to reach the shell from other machines")
+                    help="0.0.0.0 to reach the shell from other machines (opt-in)")
     ap.add_argument("--project", default=None, help="default project id for the shell")
+    ap.add_argument("--preview", action="store_true",
+                    help="browser preview: never touch the host's power, sound or programs")
     args = ap.parse_args()
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(name)-16s %(levelname)-7s %(message)s"
     )
+    if args.preview or _os.environ.get("MICRON_PREVIEW") == "1":
+        micron_system.PREVIEW = True
+        if _hostname(args.host) not in LOOPBACK_NAMES:
+            raise SystemExit("the preview only binds to this machine (127.0.0.1)")
+        log.info("PREVIEW mode: native controls disabled; files jailed to %s",
+                 micron_files.JAIL)
 
+    provider = None
+    assistant_error = None
     if ASSISTANT:
-        provider = _PROVIDER_FACTORY(asyncio.get_running_loop())
-        await provider.start()
-        bridge = Bridge(provider, asyncio.get_running_loop())
+        # The assistant is a guest. If it cannot start (its bus is down, its
+        # model is missing, its code raises), the house still opens: log
+        # why, and run standalone rather than taking the OS down with it.
+        try:
+            provider = _PROVIDER_FACTORY(asyncio.get_running_loop())
+            await provider.start()
+        except Exception as exc:
+            assistant_error = f"{type(exc).__name__}: {exc}"
+            log.error("assistant %s failed to start; running standalone: %s",
+                      _PROVIDER_MODULE, assistant_error)
+            if provider is not None:
+                try:
+                    await provider.stop()
+                except Exception:
+                    pass
+            provider = None
+    bridge = Bridge(provider, asyncio.get_running_loop())
+    bridge.assistant_error = assistant_error
+    global _BRIDGE
+    _BRIDGE = bridge
+    if provider is not None:
         bridge.default_project = args.project or getattr(provider, "default_project", None)
         log.info("assistant present: %s (%s)", getattr(provider, "name", "?"), _PROVIDER_MODULE)
-    else:
-        provider = None
-        bridge = Bridge(None, asyncio.get_running_loop())
+    elif not ASSISTANT:
         log.info("no assistant installed; Micron OS running standalone")
 
     background = []   # providers own their background tasks now
 
-    httpd = ThreadingHTTPServer((args.host, args.port), make_handler(bridge))
+    loopback_only = _hostname(args.host) in LOOPBACK_NAMES
+    _SERVING.update(host=args.host, loopback_only=loopback_only)
+    httpd = ThreadingHTTPServer((args.host, args.port),
+                                make_handler(bridge, loopback_only))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     log.info("Micron OS shell at http://%s:%d", args.host, args.port)
 

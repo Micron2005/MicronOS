@@ -1,999 +1,262 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="graphite">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Micron OS</title>
+<link rel="stylesheet" href="/shell/micron-app.css">
 <style>
-  /* Aged brass over deep steel. Gold belongs to Alfred's voice; cyan is
-     reserved for machine telemetry; nothing else gets color. No external
-     fonts or assets — the shell renders with the cable cut. */
-  /* Micron OS theme. Neutral by default and fully the owner's: dark or
-     light, and any accent. These are DEFAULTS; the shell overwrites them
-     from saved settings at load. --brass/--tele kept as aliases so older
-     rules keep working while everything migrates to --accent. */
-  :root{
-    --accent:#4C8DFF; --accent-dim:#3A6BC0;
-    --serif:system-ui,-apple-system,'Segoe UI',sans-serif;
-    --sans:system-ui,-apple-system,'Segoe UI',sans-serif;
-    --mono:ui-monospace,'Cascadia Mono',Menlo,Consolas,monospace;
-  }
-  :root, html[data-theme="dark"]{
-    --cave:#0d1117; --panel:#161b22; --panel-2:#10151c;
-    --line:#232a33; --line-bright:#333d48;
-    --ink:#e6edf3; --ink-dim:#8b95a1;
-    --brass:var(--accent); --brass-dim:var(--accent-dim); --tele:var(--accent);
-  }
-  html[data-theme="light"]{
-    --cave:#f4f5f7; --panel:#ffffff; --panel-2:#eef0f3;
-    --line:#dfe3e8; --line-bright:#c7cdd4;
-    --ink:#1b2027; --ink-dim:#5a6472;
-    --brass:var(--accent); --brass-dim:var(--accent-dim); --tele:var(--accent);
-  }
-  *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%}
-  body{background:var(--cave);color:var(--ink);font:15px/1.55 var(--sans);
-       display:flex;flex-direction:column;position:relative}
-  /* Wallpaper sits behind the whole shell. A scrim keeps Alfred's words
-     readable over any image the owner chooses. Hidden until one is set,
-     so the default cave look is intact out of the box. */
-  #wallpaper{position:fixed;inset:0;z-index:-2;background-size:cover;
-             background-position:center;opacity:0;transition:opacity .8s ease}
-  #wallpaper.on{opacity:.55}
-  #scrim{position:fixed;inset:0;z-index:-1;pointer-events:none;
-         background:linear-gradient(180deg,rgba(10,14,20,.72),rgba(10,14,20,.86))}
-  header,#composer,aside{backdrop-filter:blur(2px)}
+  /* The Micron OS desktop. Calm surface, one menu, one taskbar, windows
+     that behave the way your hands expect. Nothing loads from the network. */
+  :root{ --tb:48px; }
+  body{overflow:hidden;user-select:none}
+  #desktop{position:fixed;inset:0 0 var(--tb) 0;overflow:hidden;
+    background:
+      radial-gradient(120% 90% at 70% 20%, rgba(255,255,255,.035), transparent 60%),
+      radial-gradient(90% 80% at 10% 100%, rgba(0,0,0,.35), transparent 70%),
+      var(--bg)}
+  html[data-theme="paper"] #desktop{background:
+      radial-gradient(120% 90% at 70% 20%, rgba(255,255,255,.6), transparent 60%), var(--bg)}
+  #wallpaper{position:absolute;inset:0;background-size:cover;background-position:center;
+    opacity:0;transition:opacity .6s ease}
+  #wallpaper.on{opacity:1}
+  #mark{position:absolute;right:28px;bottom:22px;font:600 .72rem/1 var(--sans);
+    letter-spacing:.55em;color:var(--ink-faint);opacity:.55;pointer-events:none}
+  #mark b{color:var(--accent);font-weight:600}
 
-  /* ---- the plaque ---- */
-  header{padding:20px 28px 14px;border-bottom:1px solid var(--line)}
-  .plaque{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
-  .wordmark{font-family:var(--serif);font-size:21px;letter-spacing:.42em;
-            color:var(--brass);text-transform:uppercase;font-weight:400}
-  .wordmark small{letter-spacing:.42em;color:var(--brass-dim);font-size:21px}
-  .plaque-rule{height:5px;margin-top:11px;border-top:1px solid var(--brass-dim);
-               border-bottom:1px solid var(--line-bright);
-               transform-origin:left;animation:engrave 900ms ease-out}
-  @keyframes engrave{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-  @media (prefers-reduced-motion: reduce){.plaque-rule{animation:none}}
-  #station{font-family:var(--mono);font-size:13px;color:var(--ink-dim);
-           display:flex;gap:14px;align-items:baseline}
-  #terminal{color:var(--brass-dim);letter-spacing:.08em}
-  #settingsbtn{background:none;border:1px solid var(--line-bright);color:var(--ink-dim);
-       font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;
-       padding:4px 10px;border-radius:3px;cursor:pointer}
-  #settingsbtn:hover{border-color:var(--brass-dim);color:var(--brass)}
-  /* the settings drawer: labeled sections, plain words, no riddles */
-  #settings{position:fixed;top:0;right:0;bottom:0;width:320px;z-index:50;
-       background:var(--panel-2);border-left:1px solid var(--line-bright);
-       padding:22px;overflow-y:auto;transform:translateX(100%);transition:transform .25s ease}
-  #settings.open{transform:none}
-  #settings h2{font-family:var(--serif);font-size:14px;letter-spacing:.3em;
-       text-transform:uppercase;color:var(--brass);font-weight:400;margin-bottom:18px;
-       display:flex;justify-content:space-between;align-items:center}
-  #settings h2 button{border:none;font-size:14px;padding:2px 8px}
-  .setting{border:1px solid var(--line);border-radius:4px;background:var(--panel);
-       padding:14px;margin-bottom:14px}
-  .setting h3{font-size:13px;margin-bottom:4px}
-  .setting p{font-size:12.5px;color:var(--ink-dim);margin-bottom:10px}
-  .setting input[type=password]{width:100%;background:var(--cave);border:1px solid var(--line);
-       color:var(--ink);padding:8px 10px;border-radius:3px;font-size:14px;margin-bottom:8px}
-  .setting input:focus{outline:none;border-color:var(--brass-dim)}
-  .setting .row{display:flex;gap:8px}
-  .setting .row button{flex:1;padding:7px 0}
-  .lockstate{font-family:var(--mono);font-size:11px;letter-spacing:.1em;
-       text-transform:uppercase;margin-bottom:10px}
-  .lockstate.on{color:var(--brass)} .lockstate.off{color:var(--ink-dim)}
-  .card.here{border-color:var(--brass-dim)}
-  .card.here .meta::after{content:'  · this terminal';color:var(--brass-dim)}
-
-  /* ---- layout ---- */
-  main{flex:1;display:grid;grid-template-columns:1fr 292px;min-height:0}
-  @media (max-width:820px){main{grid-template-columns:1fr}aside{display:none}}
-
-  /* ---- console ---- */
-  #console{display:flex;flex-direction:column;min-height:0}
-  #log{flex:1;overflow-y:auto;padding:26px 28px;scroll-behavior:smooth}
-  .turn{max-width:64ch;margin-bottom:22px}
-  .turn .who{font-family:var(--mono);font-size:11px;letter-spacing:.14em;
-             text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px}
-  .turn.alfred{border-left:2px solid var(--brass);padding-left:14px}
-  .turn.alfred .who{color:var(--brass)}
-  .turn.you{margin-left:auto;text-align:right;color:var(--ink-dim)}
-  .turn.you .body{color:var(--ink)}
-  .turn .body{white-space:pre-wrap}
-  #thinking{display:none;color:var(--ink-dim);font-family:var(--mono);font-size:13px;
-            padding-left:14px;border-left:2px solid var(--brass-dim)}
-  #thinking.on{display:block}
-  #thinking .dots::after{content:'';animation:dots 1.4s steps(4,end) infinite}
-  @keyframes dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
-
-  #composer{display:flex;gap:10px;padding:16px 28px 22px;border-top:1px solid var(--line)}
-  #composer input{flex:1;background:var(--panel);border:1px solid var(--line);
-                  color:var(--ink);padding:11px 14px;font:15px var(--sans);border-radius:3px}
-  #composer input:focus{outline:none;border-color:var(--brass-dim)}
-  #composer button{background:none;border:1px solid var(--brass-dim);color:var(--brass);
-                   font-family:var(--serif);letter-spacing:.18em;text-transform:uppercase;
-                   font-size:12px;padding:0 22px;border-radius:3px;cursor:pointer}
-  #composer button:hover{border-color:var(--brass)}
-  #composer button:disabled{opacity:.35;cursor:default}
-  #attach,#mic,#voiceout{border-color:var(--line-bright);color:var(--ink-dim);
-       font-family:var(--sans);font-size:15px;padding:0 12px;letter-spacing:0}
-  #attach:hover,#mic:hover,#voiceout:hover{color:var(--brass)}
-  #mic.rec{border-color:var(--brass);color:var(--brass);animation:pulse 1.2s infinite}
-  #voiceout.on{color:var(--brass);border-color:var(--brass-dim)}
-  @keyframes pulse{50%{opacity:.45}}
-  #attached{padding:6px 28px;font-family:var(--mono);font-size:11px;color:var(--tele)}
-  #attclear{cursor:pointer;color:var(--ink-dim);margin-left:10px}
-  #attclear:hover{color:var(--brass)}
-  :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
-
-  /* ---- the household rail ---- */
-  aside{border-left:1px solid var(--line);background:var(--panel-2);
-        padding:22px 20px;overflow-y:auto}
-  aside h2{font-family:var(--mono);font-size:11px;letter-spacing:.2em;
-           text-transform:uppercase;color:var(--ink-dim);margin:22px 0 10px}
-  aside h2:first-child{margin-top:0}
-  .card{border:1px solid var(--line);border-radius:3px;padding:10px 12px;
-        margin-bottom:8px;background:var(--panel)}
-  .card .name{font-size:13.5px}
-  .card .meta{font-family:var(--mono);font-size:11px;color:var(--ink-dim);margin-top:3px}
-  .card.live .name::before{content:'';display:inline-block;width:6px;height:6px;
-        border-radius:50%;background:var(--tele);margin-right:8px;vertical-align:1px}
-  .card.idle .name::before{content:'';display:inline-block;width:6px;height:6px;
-        border-radius:50%;border:1px solid var(--ink-dim);margin-right:8px;vertical-align:1px}
-  .empty{font-size:13px;color:var(--ink-dim);font-style:italic}
-  .app-launch{display:flex;align-items:center;gap:10px;border:1px solid var(--line);
-      border-radius:3px;background:var(--panel);padding:9px 12px;margin-bottom:8px;
-      cursor:pointer;width:100%;color:var(--ink);font:inherit;text-align:left}
-  .app-launch:hover{border-color:var(--brass-dim)}
-  .app-launch .glyph{color:var(--brass);font-size:16px}
-  .tb-right #powerbtn{background:none;border:1px solid var(--line-bright);
-    color:var(--ink);border-radius:4px;padding:5px 10px;cursor:pointer;font-size:14px}
-  .tb-right #powerbtn:hover{border-color:var(--accent);color:var(--accent)}
-  #powermenu{position:fixed;right:14px;top:38px;z-index:250;background:var(--panel);
-    border:1px solid var(--line-bright);border-radius:6px;padding:6px;min-width:170px;
-    box-shadow:0 12px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:2px}
-  #powermenu[hidden]{display:none}
-  #powermenu button{background:none;border:none;color:var(--ink);text-align:left;
-    padding:9px 12px;border-radius:4px;cursor:pointer;font-size:13px}
-  #powermenu button:hover{background:var(--panel-2);color:var(--accent)}
-  .sysinfo{display:flex;flex-direction:column;gap:6px}
-  .sysrow{display:flex;justify-content:space-between;font-size:13px;
-    padding:6px 0;border-bottom:1px solid var(--line)}
-  .sysrow span{color:var(--ink-dim)}
-  .sysrow b{color:var(--ink);font-weight:500}
-  .wifi-list{display:flex;flex-direction:column;gap:4px;margin:8px 0;max-height:180px;overflow-y:auto}
-  .wifi{display:flex;align-items:center;justify-content:space-between;
-    padding:9px 12px;border:1px solid var(--line);border-radius:6px;cursor:pointer;font-size:13px}
-  .wifi:hover{border-color:var(--accent)}
-  .wifi.connected{border-color:var(--accent);color:var(--accent)}
-  .wifi .sig{color:var(--ink-dim);font-size:11px;font-family:var(--mono)}
-  /* Appearance controls */
-  .seg{background:var(--panel);border:1px solid var(--line-bright);color:var(--ink);
-    border-radius:5px;padding:7px 16px;cursor:pointer;font-size:13px}
-  .seg.on{border-color:var(--accent);color:var(--accent)}
-  .swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;
-    cursor:pointer;padding:0}
-  .swatch.on{border-color:var(--ink)}
-  #accent-row{gap:10px;flex-wrap:wrap}
-  /* First-boot welcome */
-  #welcome{position:fixed;inset:0;z-index:400;display:flex;align-items:center;
-    justify-content:center;background:rgba(5,7,12,.88);backdrop-filter:blur(6px)}
-  #welcome[hidden]{display:none}
-  #welcome-card{width:min(480px, calc(100vw - 48px));border:1px solid var(--line-bright);
-    border-radius:8px;background:var(--cave);padding:34px 36px;
-    box-shadow:0 24px 70px rgba(0,0,0,.6)}
-  .w-mark{font-family:var(--serif);letter-spacing:.42em;color:var(--brass);
-    font-size:15px;text-align:center;margin-bottom:22px}
-  #welcome-card p{color:var(--ink-dim);font-size:13.5px;line-height:1.65;margin:0 0 16px}
-  #welcome-card label{display:block;font-family:var(--mono);font-size:10px;
-    letter-spacing:.2em;text-transform:uppercase;color:var(--ink-dim);margin-bottom:8px}
-  #welcome-card input{width:100%;background:var(--bg);border:1px solid var(--line-bright);
-    border-radius:4px;color:var(--ink);padding:10px 12px;font-size:14px;margin-bottom:18px}
-  #welcome-card input:focus{outline:none;border-color:var(--brass-dim)}
-  .w-btns{display:flex;justify-content:flex-end;gap:10px}
-  .w-btns button{background:var(--brass);border:none;border-radius:4px;color:#14100a;
-    padding:9px 20px;cursor:pointer;font-size:13px;letter-spacing:.06em}
-  .w-btns button.ghost{background:none;border:1px solid var(--line-bright);color:var(--ink-dim)}
-  .w-btns button:hover{filter:brightness(1.1)}
-  /* Micron OS desktop: a top status bar and a left app rail. The screen is
-     a surface; apps open as windows over it. Windows-meets-Ubuntu, our own. */
-  body{overflow:hidden}
-  header{display:none}
-
-  /* Top status bar */
-  #statusbar{position:fixed;top:0;left:0;right:0;height:34px;z-index:210;
-    display:flex;align-items:center;gap:16px;padding:0 16px;
-    background:linear-gradient(180deg, rgba(14,18,28,.96), rgba(11,15,23,.94));
-    border-bottom:1px solid var(--line-bright);backdrop-filter:blur(12px);
-    font-size:13px}
-  #statusbar .sb-brand{font-family:var(--serif);letter-spacing:.24em;
-    text-transform:uppercase;font-size:12px;color:var(--accent);font-weight:600}
-  #statusbar .sb-spring{flex:1}
-  #statusbar #clock{font-family:var(--mono);font-size:12px;color:var(--ink-dim)}
-  #statusbar #net-ind{color:var(--ink-dim);font-size:12px;cursor:pointer;
-    display:flex;align-items:center;gap:5px}
-  #statusbar #net-ind:hover{color:var(--accent)}
-  #statusbar #tb-alert{color:var(--accent);font-size:14px;animation:pulse 2s infinite;cursor:pointer}
-  #statusbar .sb-btn{background:none;border:none;color:var(--ink-dim);
-    cursor:pointer;font-size:15px;padding:2px 6px;border-radius:4px}
-  #statusbar .sb-btn:hover{color:var(--accent);background:var(--panel-2)}
-  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-
-  /* Left app rail */
-  #rail{position:fixed;top:34px;bottom:0;left:0;width:76px;z-index:205;
-    display:flex;flex-direction:column;align-items:center;gap:6px;
-    padding:12px 0;overflow-y:auto;
-    background:linear-gradient(90deg, rgba(14,18,28,.96), rgba(11,15,23,.92));
-    border-right:1px solid var(--line-bright);backdrop-filter:blur(12px)}
-  #rail::-webkit-scrollbar{width:0}
-  .tb-app{display:flex;flex-direction:column;align-items:center;gap:4px;
-    background:none;border:1px solid transparent;border-radius:10px;
-    color:var(--ink-dim);padding:9px 6px;cursor:pointer;font-size:10px;
-    width:60px;position:relative;transition:.12s}
-  .tb-app:hover{border-color:var(--line-bright);color:var(--ink);background:var(--panel-2)}
-  .tb-app .glyph{color:var(--accent);font-size:20px;line-height:1}
-  .tb-app span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-    max-width:56px;text-align:center}
-  #rail .rail-sep{width:40px;height:1px;background:var(--line);margin:4px 0;flex:none}
-  #rail .rail-bottom{margin-top:auto;display:flex;flex-direction:column;gap:6px;align-items:center}
-  .tb-app .running{position:absolute;left:2px;top:50%;transform:translateY(-50%);
-    width:3px;height:20px;border-radius:2px;background:var(--accent)}
-  /* Alfred's window: his terminal onto the desktop */
-  #alfredwin{width:min(1060px, calc(100vw - 140px));height:min(660px, calc(100vh - 100px));
-    left:100px;top:60px}
-  #alfredbody{flex:1;display:flex;min-height:0}
-  #alfredbody main{flex:1;display:grid;grid-template-columns:1fr 250px;
-    min-height:0;padding:0}
-  @media (max-width:900px){#alfredbody main{grid-template-columns:1fr}
-    #alfredbody aside{display:none}}
-  /* window-safe chat layout: the log scrolls inside Alfred's window */
-  #alfredbody main{max-width:none;margin:0;height:100%;overflow:hidden}
-  #alfredbody #console{display:flex;flex-direction:column;min-height:0;height:auto;padding:14px}
-  #alfredbody #log{flex:1;min-height:0;overflow-y:auto;max-height:none;height:auto}
-  #alfredbody aside{overflow-y:auto;border-left:1px solid var(--line);padding:14px}
-  #settings{z-index:300}
-  /* App windows: apps behave like apps — windows you drag, resize,
-     minimize, stack. The way an OS shows its apps. */
-  .appwindow{position:fixed;min-width:340px;min-height:260px;z-index:40;
-    background:var(--cave);border:1px solid var(--line-bright);border-radius:6px;
-    box-shadow:0 18px 50px rgba(0,0,0,.55);display:flex;flex-direction:column;
-    resize:both;overflow:hidden}
-  .appwindow.focused{border-color:var(--brass-dim)}
-  .appwindow.minimized{display:none}
-  .appwindow .titlebar{display:flex;align-items:center;justify-content:space-between;
-    padding:8px 12px;border-bottom:1px solid var(--line);cursor:move;
-    background:linear-gradient(180deg, rgba(20,26,38,.9), rgba(14,18,28,.9));
-    user-select:none;flex:none}
-  .appwindow .titlebar .t{font-family:var(--serif);letter-spacing:.28em;
-    text-transform:uppercase;font-size:12px;color:var(--brass)}
-  .appwindow .wbtns{display:flex;gap:6px}
-  .appwindow .wbtns button{background:none;border:1px solid var(--line-bright);
-    color:var(--ink);border-radius:3px;padding:2px 10px;cursor:pointer;font-size:12px}
-  .appwindow .wbtns button:hover{border-color:var(--brass-dim);color:var(--brass)}
-  .appwindow iframe{flex:1;border:0;width:100%;background:var(--cave)}
+  /* ---- windows ---- */
+  .win{position:absolute;display:flex;flex-direction:column;min-width:320px;min-height:200px;
+    background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius);
+    box-shadow:var(--shadow);overflow:hidden;animation:win-in var(--speed) ease-out}
+  @keyframes win-in{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+  .win.active{border-color:color-mix(in srgb, var(--accent) 55%, var(--line-strong))}
+  .win.min{display:none}
+  .win[data-state="maximized"],.win[data-state="left"],.win[data-state="right"]{border-radius:0}
+  .win-bar{display:flex;align-items:center;gap:.55rem;height:36px;flex:none;padding-left:.7rem;
+    background:var(--surface-2);border-bottom:1px solid var(--line);cursor:default}
+  .win.active .win-bar{background:color-mix(in srgb, var(--surface-2) 88%, var(--accent) 12%)}
+  .win-bar:focus-visible{box-shadow:inset 0 0 0 2px var(--accent);border-radius:0}
+  .win-bar .ico{color:var(--accent);width:1rem;height:1rem}
+  .win-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-size:.82rem;color:var(--ink-dim)}
+  .win.active .win-title{color:var(--ink)}
+  .win-ctl{display:flex;height:100%}
+  .win-ctl button{width:44px;height:100%;border:0;background:none;color:var(--ink-dim);
+    display:grid;place-items:center;cursor:pointer;transition:background var(--speed)}
+  .win-ctl button:hover{background:var(--surface-3);color:var(--ink)}
+  .win-ctl button.close:hover{background:#a8483a;color:#fff}
+  .win-ctl button:focus-visible{box-shadow:inset 0 0 0 2px var(--accent);border-radius:0}
+  .win-ctl svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.2}
+  .win iframe{flex:1;border:0;width:100%;background:var(--surface)}
   body.dragging iframe{pointer-events:none}
-  .app-launch .running{display:inline-block;width:5px;height:5px;border-radius:50%;
-    background:var(--brass);margin-left:6px;vertical-align:middle}
-  .notice{border-left:2px solid var(--tele);padding-left:10px;font-size:13px;
-          color:var(--ink-dim);margin-bottom:8px}
-  .pending{border:1px solid var(--brass-dim);border-radius:3px;background:var(--panel);
-           padding:10px 12px;margin-bottom:8px}
-  .pending .desc{font-size:13.5px;margin-bottom:8px}
-  .pending .row{display:flex;gap:8px}
-  .pending button{flex:1;background:none;border:1px solid var(--line-bright);
-                  color:var(--ink);font-family:var(--mono);font-size:11px;
-                  letter-spacing:.12em;text-transform:uppercase;padding:6px 0;
-                  border-radius:3px;cursor:pointer}
-  .pending button.ok{border-color:var(--brass-dim);color:var(--brass)}
-  .pending button.ok:hover{border-color:var(--brass)}
-  .pending button:disabled{opacity:.35;cursor:default}
+  body.dragging{cursor:default}
+  .rz{position:absolute;z-index:2}
+  .rz.n{top:-3px;left:8px;right:8px;height:7px;cursor:ns-resize}
+  .rz.s{bottom:-3px;left:8px;right:8px;height:7px;cursor:ns-resize}
+  .rz.e{right:-3px;top:8px;bottom:8px;width:7px;cursor:ew-resize}
+  .rz.w{left:-3px;top:8px;bottom:8px;width:7px;cursor:ew-resize}
+  .rz.ne{top:-3px;right:-3px;width:12px;height:12px;cursor:nesw-resize}
+  .rz.sw{bottom:-3px;left:-3px;width:12px;height:12px;cursor:nesw-resize}
+  .rz.nw{top:-3px;left:-3px;width:12px;height:12px;cursor:nwse-resize}
+  .rz.se{bottom:-3px;right:-3px;width:12px;height:12px;cursor:nwse-resize}
+  .win:not([data-state="normal"]) .rz{display:none}
+  #snap{position:absolute;z-index:99990;border:2px solid var(--accent);border-radius:var(--radius);
+    background:color-mix(in srgb, var(--accent) 12%, transparent);pointer-events:none;
+    transition:all var(--speed) ease-out}
+
+  /* ---- taskbar ---- */
+  #taskbar{position:fixed;left:0;right:0;bottom:0;height:var(--tb);z-index:100000;display:flex;
+    align-items:center;gap:4px;padding:0 6px;background:color-mix(in srgb, var(--surface) 94%, transparent);
+    border-top:1px solid var(--line-strong);backdrop-filter:blur(10px)}
+  #micron-btn{height:38px;padding:0 .8rem 0 .55rem;display:flex;align-items:center;gap:.5rem;
+    border:1px solid transparent;border-radius:6px;background:none;cursor:pointer;color:var(--ink)}
+  #micron-btn:hover,#micron-btn[aria-expanded="true"]{background:var(--surface-2);border-color:var(--line)}
+  #micron-btn .logo{width:22px;height:22px;color:var(--accent)}
+  #micron-btn .word{font-size:.72rem;letter-spacing:.32em;font-weight:600;color:var(--ink-dim)}
+  #tasks{display:flex;align-items:center;gap:2px;height:100%;min-width:0;overflow-x:auto;
+    padding:0 4px;border-left:1px solid var(--line);margin-left:2px}
+  #tasks::-webkit-scrollbar{height:0}
+  .task{position:relative;height:40px;min-width:44px;max-width:180px;display:flex;align-items:center;
+    gap:.5rem;padding:0 .7rem;border:1px solid transparent;border-radius:6px;background:none;
+    cursor:pointer;color:var(--ink-dim);flex:none}
+  .task .ico{width:1.25rem;height:1.25rem;color:var(--ink-dim)}
+  .task .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.8rem}
+  .task:hover{background:var(--surface-2);color:var(--ink)}
+  .task.running .ico{color:var(--accent)}
+  .task.running{color:var(--ink)}
+  .task.active{background:var(--surface-3);border-color:var(--line-strong);color:var(--ink)}
+  .task .pip{position:absolute;left:50%;bottom:2px;height:3px;width:0;border-radius:2px;
+    transform:translateX(-50%);background:var(--accent);transition:width var(--speed)}
+  .task.running .pip{width:8px;opacity:.75}
+  .task.active .pip{width:22px;opacity:1}
+  .task.minimized .pip{width:8px;background:none;border:1px solid var(--accent);height:4px;opacity:.9}
+  .task.minimized .ico{opacity:.6}
+  .task.minimized .lbl{font-style:italic}
+  .task.unavailable .ico{opacity:.45}
+  .task .count{position:absolute;top:3px;right:4px;font-size:.6rem;color:var(--accent);font-weight:700}
+  .task .ext{font-size:.65rem;color:var(--ink-faint);margin-left:-.2rem}
+  #tray{margin-left:auto;display:flex;align-items:center;gap:.6rem;padding:0 .6rem;flex:none}
+  #mode{font-size:.66rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);
+    border:1px solid color-mix(in srgb, var(--accent) 45%, transparent);border-radius:4px;padding:.12rem .4rem}
+  .hw{background:none;border:0;padding:.2rem .35rem;border-radius:3px;color:var(--ink-dim);font-size:.76rem;
+      display:flex;align-items:center;gap:.25rem;cursor:pointer;font-variant-numeric:tabular-nums}
+  .hw:hover,.hw:focus-visible{background:var(--surface-2);color:var(--ink)}
+  .hw svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .hw.low{color:var(--danger)}
+  #osd{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);background:var(--surface);border:1px solid var(--line);
+       border-radius:5px;padding:.7rem 1rem;display:flex;align-items:center;gap:.8rem;min-width:240px;z-index:9000;
+       box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:.82rem;color:var(--ink)}
+  #osd .bar{flex:1;height:5px;background:var(--surface-3);border-radius:3px;overflow:hidden}
+  #osd .bar i{display:block;height:100%;background:var(--accent)}
+  #osd .v{font-variant-numeric:tabular-nums;min-width:3ch;text-align:right;color:var(--ink-dim)}
+  #clock{text-align:right;line-height:1.2;font-size:.76rem;color:var(--ink);font-variant-numeric:tabular-nums}
+  #clock small{display:block;color:var(--ink-dim);font-size:.68rem}
+  @media (max-width:1100px){ .task .lbl{display:none} .task{padding:0 .55rem} }
+  @media (max-width:640px){ #micron-btn .word{display:none} #mode{display:none} }
+
+  /* ---- Micron menu ---- */
+  #menu{position:fixed;left:6px;bottom:calc(var(--tb) + 6px);z-index:100001;
+    width:min(680px, calc(100vw - 12px));max-height:calc(100vh - var(--tb) - 14px);
+    display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line-strong);
+    border-radius:10px;box-shadow:var(--shadow);animation:win-in var(--speed) ease-out}
+  #menu[hidden]{display:none}
+  .m-search{padding:.8rem .9rem .6rem}
+  .m-search .input{width:100%;padding:.55rem .8rem;font-size:.92rem;border-radius:6px}
+  .m-body{display:grid;grid-template-columns:1.25fr 1fr;gap:0;min-height:0;flex:1;overflow:hidden;
+    border-top:1px solid var(--line)}
+  @media (max-width:720px){ .m-body{grid-template-columns:1fr;overflow-y:auto} }
+  .m-col{padding:.6rem .5rem .7rem;overflow-y:auto;min-height:0}
+  .m-col+.m-col{border-left:1px solid var(--line)}
+  .m-col h2{margin:.1rem .5rem .45rem;font-size:.68rem;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--ink-faint);font-weight:600}
+  .m-list{list-style:none;margin:0;padding:0}
+  .m-row{display:flex;align-items:center;gap:.25rem;border-radius:6px}
+  .m-row:hover,.m-row:focus-within{background:var(--surface-2)}
+  .m-open{flex:1;min-width:0;display:flex;align-items:center;gap:.7rem;padding:.45rem .55rem;
+    border:0;background:none;text-align:left;cursor:pointer;border-radius:6px}
+  .m-open .ico{width:1.35rem;height:1.35rem;color:var(--accent)}
+  .m-open .t{display:block;font-size:.86rem;color:var(--ink)}
+  .m-open .d{display:block;font-size:.72rem;color:var(--ink-dim);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .m-open .txt{min-width:0}
+  .m-row.unavailable .ico{color:var(--ink-faint)}
+  .m-row.unavailable .t{color:var(--ink-dim)}
+  .m-side{border:0;background:none;color:var(--ink-faint);cursor:pointer;width:30px;height:30px;
+    border-radius:5px;flex:none}
+  .m-side:hover{color:var(--accent);background:var(--surface-3)}
+  .m-side[aria-pressed="true"]{color:var(--accent)}
+  .m-empty{padding:.4rem .6rem;color:var(--ink-dim);font-size:.8rem}
+  .m-foot{display:flex;align-items:center;gap:.4rem;padding:.55rem .8rem;border-top:1px solid var(--line);
+    background:var(--surface-2);border-radius:0 0 10px 10px}
+  .m-foot .who{font-size:.76rem;color:var(--ink-dim);margin-right:auto}
+  #power-pop{position:fixed;z-index:100002;background:var(--surface);border:1px solid var(--line-strong);
+    border-radius:8px;box-shadow:var(--shadow);padding:.35rem;min-width:220px}
+  #power-pop[hidden]{display:none}
+  #power-pop button{display:block;width:100%;text-align:left;border:0;background:none;padding:.5rem .7rem;
+    border-radius:5px;cursor:pointer}
+  #power-pop button:hover:not(:disabled){background:var(--surface-2)}
+  #power-pop button:disabled{color:var(--ink-faint);cursor:default}
+  #power-pop .note{margin:.3rem;max-width:260px}
+
+  /* ---- context menu, toasts, dialogs ---- */
+  #ctx{position:fixed;z-index:100003;background:var(--surface);border:1px solid var(--line-strong);
+    border-radius:7px;box-shadow:var(--shadow);padding:.3rem;min-width:190px}
+  #ctx[hidden]{display:none}
+  #ctx button{display:block;width:100%;text-align:left;border:0;background:none;padding:.42rem .7rem;
+    border-radius:4px;cursor:pointer;font-size:.82rem}
+  #ctx button:hover,#ctx button:focus-visible{background:var(--surface-2);box-shadow:none}
+  #toasts{position:fixed;right:12px;bottom:calc(var(--tb) + 12px);z-index:100004;display:flex;
+    flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+  .toast{pointer-events:auto;max-width:min(420px, calc(100vw - 24px));background:var(--surface);
+    border:1px solid var(--line-strong);border-left:3px solid var(--accent);border-radius:6px;
+    box-shadow:var(--shadow);padding:.6rem .85rem;font-size:.82rem;animation:win-in var(--speed) ease-out}
+  .toast.error{border-left-color:var(--danger)}
+  dialog{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;
+    box-shadow:var(--shadow);padding:1.2rem 1.3rem 1rem;width:min(460px, calc(100vw - 32px))}
+  dialog::backdrop{background:rgba(5,6,8,.55)}
+  dialog h2{margin:0 0 .5rem;font-size:1rem;font-weight:600}
+  dialog p{margin:.3rem 0 .7rem;color:var(--ink-dim)}
+  dialog ul{margin:.2rem 0 .8rem;padding-left:1.1rem;color:var(--ink-dim)}
+  dialog .input{width:100%;margin:.2rem 0 .8rem}
+  dialog .row{display:flex;justify-content:flex-end;gap:.5rem;margin-top:.4rem}
+  .kbd{font-family:var(--mono);font-size:.74rem;border:1px solid var(--line-strong);border-bottom-width:2px;
+    border-radius:4px;padding:0 .3rem;color:var(--ink)}
+  /* lock screen: covers everything; the desktop underneath is hidden and inert */
+  #lockscreen{position:fixed;inset:0;z-index:10000;background:var(--bg);display:flex;flex-direction:column;
+              align-items:center;justify-content:center;gap:2.2rem}
+  #lockscreen[hidden]{display:none}
+  body.locked > :not(#lockscreen){visibility:hidden}
+  #ls-clock{font-size:3.2rem;font-weight:300;letter-spacing:.04em;color:var(--ink);font-variant-numeric:tabular-nums;text-align:center}
+  #ls-clock small{display:block;font-size:.95rem;color:var(--ink-dim);letter-spacing:.02em;margin-top:.3rem}
+  .ls-box{width:19rem;background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;padding:1.6rem;text-align:center}
+  .ls-box h1{font-size:.8rem;font-weight:600;letter-spacing:.5em;text-transform:uppercase;color:var(--accent);margin:0 0 .5rem}
+  .ls-note{font-size:.8rem;color:var(--ink-dim);margin:0 0 1rem}
+  #ls-pw{width:100%;box-sizing:border-box;margin-bottom:.6rem}
+  .ls-err{min-height:1.1rem;font-size:.78rem;color:var(--danger);margin-bottom:.4rem}
+  .ls-box .btn{width:100%;justify-content:center}
 </style>
 </head>
 <body>
-<div id="wallpaper"></div>
-<div id="scrim"></div>
+<main id="desktop" aria-label="Desktop">
+  <div id="wallpaper"></div>
+  <div id="mark" aria-hidden="true">M<b>I</b>CRON</div>
+  <div id="snap" hidden></div>
+</main>
 
-<!-- The desktop. Calm surface; everything opens over it as windows. -->
-
-<div id="alfredwin" class="appwindow" data-win="alfred">
-  <div class="titlebar"><span class="t">Alfred</span>
-    <span class="wbtns"><button class="wmin" title="Minimize">–</button>
-    <button class="wclose" title="Close">✕</button></span></div>
-  <div id="alfredbody">
-  <main>
-  <section id="console" aria-label="Conversation with Alfred">
-    <div id="log">
-      <div class="turn alfred">
-        <div class="who">Alfred</div>
-        <div class="body">The house is awake, sir. How may I help?</div>
-      </div>
-    </div>
-    <div id="thinking" aria-live="polite"><span class="dots">considering</span></div>
-    <div id="attached" hidden><span id="attname"></span><span id="attclear" title="Remove attachment">✕</span></div>
-    <form id="composer">
-      <button type="button" id="attach" title="Show Alfred a file">📎</button>
-      <button type="button" id="mic" title="Hold nothing — click, speak, click again">🎙</button>
-      <input id="msg" autocomplete="off" placeholder="Speak to Alfred…"
-             aria-label="Message to Alfred">
-      <button type="button" id="voiceout" title="Spoken replies on/off">🔇</button>
-      <button id="send" type="submit">Send</button>
-      <input id="file" type="file" hidden>
-    </form>
-  </section>
-
-  <aside aria-label="Household status">
-    <h2>Pending changes</h2><div id="pending"><div class="empty">No changes await you.</div></div>
-    <h2>Household</h2><div id="nodes"><div class="empty">No staff on the network.</div></div>
-    <h2>Projects</h2><div id="projects"><div class="empty">Nothing underway.</div></div>
-    <h2>Notices</h2><div id="notices"><div class="empty">Nothing needs your attention.</div></div>
-  </aside>
-  </main>
+<nav id="taskbar" aria-label="Taskbar">
+  <button id="micron-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu"
+          title="Micron menu (Alt+M)">
+    <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+         stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 2.6l8.2 4.7v9.4L12 21.4l-8.2-4.7V7.3z"/><path d="M8 15.5V8.7l4 4.3 4-4.3v6.8"/></svg>
+    <span class="word">MICRON</span>
+  </button>
+  <div id="tasks" role="toolbar" aria-label="Pinned and running apps"></div>
+  <div id="tray">
+    <span id="mode" hidden></span>
+    <button class="hw" id="hw-wifi" hidden></button>
+    <button class="hw" id="hw-sound" hidden></button>
+    <button class="hw" id="hw-bat" hidden></button>
+    <div id="clock" aria-live="off"></div>
   </div>
-</div>
-
-<!-- The system bar: the machine's one constant. -->
-<!-- First boot: the house introduces itself. Shows once, skippable. -->
-<div id="welcome" hidden>
-  <div id="welcome-card">
-    <div class="w-mark">M I C R O N &nbsp; O S</div>
-    <div class="w-step" data-step="1">
-      <p id="w-intro">Micron OS is awake for the first time. This machine is
-      yours: apps on the left, settings and power at the top right.</p>
-      <label id="w-name-label" hidden>An assistant is installed. What should
-      he call you?</label>
-      <input id="w-name" autocomplete="off" hidden placeholder="Your name, or sir, or anything">
-      <div class="w-btns"><button id="w-skip1" class="ghost">Skip</button>
-        <button id="w-next1">Continue</button></div>
-    </div>
-    <div class="w-step" data-step="2" hidden>
-      <p>A lock for this shell, if you want one — asked for whenever the
-      house is opened to other screens. Optional today.</p>
-      <input id="w-pass" type="password" placeholder="Shell password (optional)">
-      <div class="w-btns"><button id="w-skip2" class="ghost">Skip</button>
-        <button id="w-next2">Set lock</button></div>
-    </div>
-    <div class="w-step" data-step="3" hidden>
-      <p id="w-done-msg">Micron OS is yours. Wallpaper and the rest live in
-      Settings.</p>
-      <div class="w-btns"><button id="w-finish">Enter Micron OS</button></div>
-    </div>
-  </div>
-</div>
-
-<!-- Top status bar: name, clock, network, alerts, settings, power -->
-<div id="statusbar" aria-label="Status bar">
-  <span class="sb-brand">Micron OS</span>
-  <span class="sb-spring"></span>
-  <span id="tb-alert" hidden title="Changes awaiting your approval">●</span>
-  <span id="net-ind" title="Network"><span id="net-glyph">○</span><span id="net-txt">—</span></span>
-  <span id="clock">--:--</span>
-  <button id="settingsbtn" class="sb-btn" aria-label="Settings">⚙</button>
-  <button id="powerbtn" class="sb-btn" aria-label="Power">⏻</button>
-  <input id="wp-file" type="file" accept="image/*" hidden>
-  <div id="powermenu" hidden>
-    <button data-act="lock">Lock</button>
-    <button data-act="logout">Log out</button>
-    <button data-act="restart">Restart</button>
-    <button data-act="shutdown">Shut down</button>
-  </div>
-</div>
-
-<!-- Left app rail -->
-<nav id="rail" aria-label="Apps">
-  <button id="tb-alfred" class="tb-app" title="Alfred">
-    <span class="glyph">◈</span><span>Alfred</span></button>
-  <div class="rail-sep"></div>
-  <div id="apps" style="display:contents"></div>
 </nav>
 
-<div id="settings" aria-label="Settings">
-  <h2>Settings <button id="settingsclose" aria-label="Close settings">✕</button></h2>
-  <div class="setting">
-    <h3>System</h3>
-    <div id="sysinfo" class="sysinfo">
-      <div class="sysrow"><span>Operating system</span><b id="sys-os">Micron OS</b></div>
-      <div class="sysrow"><span>Machine name</span><b id="sys-host">—</b></div>
-      <div class="sysrow"><span>Assistant</span><b id="sys-assistant">—</b></div>
-      <div class="sysrow"><span>Uptime</span><b id="sys-uptime">—</b></div>
-    </div>
+<div id="osd" hidden role="status" aria-live="polite"><span class="k"></span><span class="bar"><i></i></span><span class="v"></span></div>
+
+<section id="menu" hidden role="dialog" aria-label="Micron menu">
+  <div class="m-search">
+    <input id="m-q" class="input" type="search" autocomplete="off" spellcheck="false"
+           placeholder="Search apps and projects" aria-label="Search apps and projects"
+           aria-controls="m-apps">
   </div>
-  <div class="setting">
-    <h3>Network</h3>
-    <p id="net-status">Checking connection…</p>
-    <div id="wifi-list" class="wifi-list"></div>
-    <div class="row"><button id="net-refresh" class="ghost">Refresh networks</button></div>
+  <div class="m-body">
+    <div class="m-col"><h2 id="m-apps-h">Apps</h2><ul id="m-apps" class="m-list" aria-labelledby="m-apps-h"></ul></div>
+    <div class="m-col"><h2 id="m-proj-h">Projects</h2><ul id="m-projects" class="m-list" aria-labelledby="m-proj-h"></ul>
+      <button id="m-saveproj" class="btn" style="margin:.5rem .5rem 0">Save this layout as a project…</button></div>
   </div>
-  <div class="setting">
-    <h3>Appearance</h3>
-    <p>Micron OS is yours to colour. Light or dark, and any accent.</p>
-    <div class="row" style="gap:8px;margin-bottom:10px">
-      <button id="theme-dark" class="seg">Dark</button>
-      <button id="theme-light" class="seg">Light</button>
-    </div>
-    <div class="row" id="accent-row"></div>
+  <div class="m-foot">
+    <span class="who" id="m-who"></span>
+    <button id="m-settings" class="btn ghost">Settings</button>
+    <button id="m-lock" class="btn ghost" hidden>Lock</button>
+    <button id="m-power" class="btn ghost" aria-haspopup="menu" aria-expanded="false">Power</button>
   </div>
-  <div class="setting">
-    <h3>Wallpaper</h3>
-    <p>A picture behind the shell, on every terminal in the house.</p>
-    <div class="row"><button id="wp-change">Choose image</button>
-      <button id="wp-clear" class="ghost">Clear</button></div>
-  </div>
-  <div class="setting">
-    <h3>Shell lock</h3>
-    <div id="lockstate" class="lockstate off">No lock set</div>
-    <p id="lockexplain">A password asked for before the shell opens. It stops someone at
-       your screen from being you. It does not encrypt anything.</p>
-    <input id="lock-pw" type="password" placeholder="Password" autocomplete="new-password">
-    <div class="row">
-      <button id="lock-set">Set lock</button>
-      <button id="lock-remove" hidden>Remove lock</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <button id="lock-now" hidden>Lock now</button>
-    </div>
-  </div>
+</section>
+<div id="power-pop" hidden role="menu" aria-label="Power"></div>
+<div id="ctx" hidden role="menu"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<div id="lockscreen" hidden role="dialog" aria-modal="true" aria-labelledby="ls-title">
+  <div id="ls-clock" aria-hidden="true"></div>
+  <form id="ls-form" class="ls-box">
+    <h1 id="ls-title">Micron</h1>
+    <p class="ls-note">Locked. Your windows are still open.</p>
+    <input id="ls-pw" class="input" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+    <div id="ls-err" class="ls-err" role="alert"></div>
+    <button class="btn primary" type="submit">Unlock</button>
+  </form>
 </div>
+<dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
 
-
-
-<script>
-// ---- Micron OS appearance: the owner's theme, applied before anything ----
-const ACCENTS = ['#4C8DFF','#2ea043','#d29922','#db6d28','#a371f7','#e5534b','#1f6feb','#3fb950'];
-function applyTheme(t){ document.documentElement.setAttribute('data-theme', t); }
-function applyAccent(c){
-  document.documentElement.style.setProperty('--accent', c);
-  // derive a dim shade
-  document.documentElement.style.setProperty('--accent-dim', c);
-}
-(function initTheme(){
-  let t = 'dark', a = ACCENTS[0];
-  try { t = localStorage.getItem('micron.theme') || t;
-        a = localStorage.getItem('micron.accent') || a; } catch(e){}
-  applyTheme(t); applyAccent(a);
-})();
-function wireAppearance(){
-  const setT = (t) => {
-    applyTheme(t);
-    try { localStorage.setItem('micron.theme', t); } catch(e){}
-    document.getElementById('theme-dark').classList.toggle('on', t==='dark');
-    document.getElementById('theme-light').classList.toggle('on', t==='light');
-  };
-  document.getElementById('theme-dark').onclick = () => setT('dark');
-  document.getElementById('theme-light').onclick = () => setT('light');
-  const cur = (localStorage.getItem('micron.theme')||'dark');
-  document.getElementById('theme-'+cur).classList.add('on');
-  const row = document.getElementById('accent-row'); row.replaceChildren();
-  const curA = localStorage.getItem('micron.accent') || ACCENTS[0];
-  for (const c of ACCENTS){
-    const b = document.createElement('button');
-    b.className = 'swatch' + (c===curA ? ' on' : '');
-    b.style.background = c;
-    b.onclick = () => {
-      applyAccent(c);
-      try { localStorage.setItem('micron.accent', c); } catch(e){}
-      for (const el of row.children) el.classList.remove('on');
-      b.classList.add('on');
-    };
-    row.appendChild(b);
-  }
-}
-const DEVICE = new URLSearchParams(location.search).get('device') || '';
-wireAppearance();
-if (DEVICE){ const el = document.getElementById('net-txt'); if (el) el.textContent = DEVICE; }
-const log = document.getElementById('log');
-const form = document.getElementById('composer');
-const input = document.getElementById('msg');
-const send = document.getElementById('send');
-const thinking = document.getElementById('thinking');
-
-function turn(who, text){
-  const el = document.createElement('div');
-  el.className = 'turn ' + (who === 'Alfred' ? 'alfred' : 'you');
-  const label = document.createElement('div'); label.className = 'who'; label.textContent = who;
-  const body = document.createElement('div'); body.className = 'body'; body.textContent = text;
-  el.append(label, body); log.appendChild(el);
-  log.scrollTop = log.scrollHeight;
-}
-
-let attachment = null;   // {path, name} once uploaded
-let speakReplies = false;
-
-async function speak(text){
-  if (!speakReplies || !text) return;
-  try {
-    const r = await fetch('/api/tts', {method:'POST',
-      headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
-    if (r.ok) new Audio(URL.createObjectURL(await r.blob())).play();
-  } catch (e) {}
-}
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const message = input.value.trim();
-  if (!message && !attachment) return;
-  turn('You', message + (attachment ? '  [showing: ' + attachment.name + ']' : ''));
-  const body = {message: message || 'What do you make of this?'};
-  if (attachment){ body.attachments = [attachment.path]; clearAttachment(); }
-  input.value = ''; send.disabled = true; thinking.classList.add('on');
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body)
-    });
-    const data = await res.json();
-    const reply = data.reply || ('Something went wrong: ' + (data.error || 'unknown'));
-    turn('Alfred', reply); speak(reply);
-  } catch (err) {
-    turn('Alfred', 'I could not reach my own core: ' + err.message);
-  } finally {
-    send.disabled = false; thinking.classList.remove('on'); input.focus();
-  }
-});
-
-// --- showing him things ---------------------------------------------------
-function clearAttachment(){
-  attachment = null;
-  document.getElementById('attached').hidden = true;
-}
-document.getElementById('attach').onclick = () => document.getElementById('file').click();
-document.getElementById('attclear').onclick = clearAttachment;
-document.getElementById('file').addEventListener('change', async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  if (f.size > 200 * 1024 * 1024){ turn('Alfred', 'Under 200MB, if you would, sir.'); return; }
-  turn('Alfred', 'One moment — taking ' + f.name + ' in…');
-  try {
-    const r = await fetch('/api/upload', {method:'POST',
-      headers: {'X-Filename': f.name, 'Content-Type': 'application/octet-stream'}, body: f});
-    const d = await r.json();
-    if (!r.ok){ turn('Alfred', 'I could not take it: ' + (d.error || 'unknown')); return; }
-    attachment = {path: d.path, name: f.name};
-    document.getElementById('attname').textContent = '📎 ' + f.name;
-    document.getElementById('attached').hidden = false;
-    turn('Alfred', 'I have it. Ask me about it, or just press Send.');
-  } catch (err){ turn('Alfred', 'The upload failed: ' + err.message); }
-  e.target.value = '';
-});
-
-// --- speaking to him ------------------------------------------------------
-let recorder = null, chunks = [];
-document.getElementById('mic').onclick = async () => {
-  const btn = document.getElementById('mic');
-  if (recorder && recorder.state === 'recording'){ recorder.stop(); return; }
-  if (!navigator.mediaDevices){
-    turn('Alfred', 'The microphone needs a secure page — it works on the desktop itself; other terminals need HTTPS, which is on the roadmap.');
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-    chunks = [];
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (ev) => chunks.push(ev.data);
-    recorder.onstop = async () => {
-      btn.classList.remove('rec');
-      stream.getTracks().forEach(t => t.stop());
-      const blob = new Blob(chunks, {type: recorder.mimeType || 'audio/webm'});
-      thinking.classList.add('on');
-      try {
-        const r = await fetch('/api/stt', {method:'POST',
-          headers: {'Content-Type': blob.type}, body: blob});
-        const d = await r.json();
-        thinking.classList.remove('on');
-        if (!r.ok){ turn('Alfred', 'My ears are not set up: ' + (d.hint || d.error)); return; }
-        if (!d.text){ turn('Alfred', 'I did not catch that, sir.'); return; }
-        input.value = d.text;
-        form.requestSubmit();
-      } catch (err){ thinking.classList.remove('on'); turn('Alfred', 'Transcription failed: ' + err.message); }
-    };
-    recorder.start();
-    btn.classList.add('rec');
-  } catch (err){ turn('Alfred', 'I could not open the microphone: ' + err.message); }
-};
-
-// --- hearing him ----------------------------------------------------------
-document.getElementById('voiceout').onclick = (e) => {
-  speakReplies = !speakReplies;
-  e.target.classList.toggle('on', speakReplies);
-  e.target.textContent = speakReplies ? '🔊' : '🔇';
-  if (speakReplies) speak('Very good. You will hear me from now on.');
-};
-
-function card(title, meta, cls){
-  const el = document.createElement('div'); el.className = 'card ' + (cls || '');
-  const n = document.createElement('div'); n.className = 'name'; n.textContent = title;
-  el.appendChild(n);
-  if (meta){ const m = document.createElement('div'); m.className = 'meta'; m.textContent = meta; el.appendChild(m); }
-  return el;
-}
-
-async function decide(id, verb, btn){
-  btn.disabled = true;
-  try {
-    const res = await fetch(`/api/actions/${id}/${verb}`, {method:'POST'});
-    const data = await res.json();
-    turn('Alfred', data.result || data.error || 'Done.');
-  } catch (err) { turn('Alfred', 'The change did not go through: ' + err.message); }
-  refresh();
-}
-
-async function refresh(){
-  try {
-    const res = await fetch('/api/status');
-    const s = await res.json();
-    const pending = document.getElementById('pending'); pending.replaceChildren();
-    if (!s.pending_actions || !s.pending_actions.length)
-      pending.innerHTML = '<div class="empty">No changes await you.</div>';
-    for (const a of (s.pending_actions || [])){
-      const el = document.createElement('div'); el.className = 'pending';
-      const d = document.createElement('div'); d.className = 'desc';
-      d.textContent = '#' + a.id + ' — ' + a.description; el.appendChild(d);
-      const row = document.createElement('div'); row.className = 'row';
-      const yes = document.createElement('button'); yes.className = 'ok';
-      yes.textContent = 'Approve'; yes.onclick = () => decide(a.id, 'approve', yes);
-      const no = document.createElement('button');
-      no.textContent = 'Decline'; no.onclick = () => decide(a.id, 'decline', no);
-      row.append(yes, no); el.appendChild(row); pending.appendChild(el);
-    }
-    const nodes = document.getElementById('nodes'); nodes.replaceChildren();
-    if (!s.nodes.length) nodes.innerHTML = '<div class="empty">No staff on the network.</div>';
-    for (const n of s.nodes){
-      const live = s.workers.some(w => w.id === (n.name || n.node_id));
-      const here = DEVICE && (n.name === DEVICE || n.node_id.startsWith(DEVICE));
-      nodes.appendChild(card(
-        n.name || n.node_id,
-        n.assigned ? n.capabilities.join(', ') : 'awaiting assignment',
-        (live ? 'live' : 'idle') + (here ? ' here' : '')));
-    }
-    const projects = document.getElementById('projects'); projects.replaceChildren();
-    if (!s.projects.length) projects.innerHTML = '<div class="empty">Nothing underway.</div>';
-    for (const p of s.projects) projects.appendChild(card(p.name, p.goal || ''));
-    const notices = document.getElementById('notices'); notices.replaceChildren();
-    if (!s.notices.length) notices.innerHTML = '<div class="empty">Nothing needs your attention.</div>';
-    for (const n of s.notices){
-      const el = document.createElement('div'); el.className = 'notice';
-      el.textContent = n.body; notices.appendChild(el);
-    }
-  } catch (err) { /* the rail degrades quietly; the console is the priority */ }
-}
-
-function tick(){
-  document.getElementById('clock').textContent =
-    new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
-}
-// Wallpaper: load whatever the owner set last, offer to change it.
-const wp = document.getElementById('wallpaper');
-function loadWallpaper(){
-  fetch('/wallpaper?ts=' + Date.now()).then(r => {
-    if (r.ok){ wp.style.backgroundImage = `url(/wallpaper?ts=${Date.now()})`; wp.classList.add('on'); }
-  }).catch(() => {});
-}
-// Settings drawer: everything labeled, nothing typed into riddle prompts.
-const drawer = document.getElementById('settings');
-document.getElementById('settingsbtn').onclick = () => { drawer.classList.add('open'); refreshLock(); };
-document.getElementById('settingsclose').onclick = () => drawer.classList.remove('open');
-document.getElementById('wp-change').onclick = () => document.getElementById('wp-file').click();
-
-async function refreshLock(){
-  const h = await (await fetch('/api/health')).json();
-  const on = !!h.locked;
-  const st = document.getElementById('lockstate');
-  st.textContent = on ? 'Lock is on' : 'No lock set';
-  st.className = 'lockstate ' + (on ? 'on' : 'off');
-  document.getElementById('lock-set').textContent = on ? 'Change password' : 'Set lock';
-  document.getElementById('lock-remove').hidden = !on;
-  document.getElementById('lock-now').hidden = !on;
-}
-async function setLock(pw){
-  const r = await fetch('/api/setlock', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify({password: pw})});
-  const d = await r.json().catch(() => ({}));
-  return r.ok ? null : (d.error || 'that did not take');
-}
-document.getElementById('lock-set').onclick = async () => {
-  const pw = document.getElementById('lock-pw').value;
-  if (!pw){ turn('Alfred', 'Type the password you want in the box first, sir.'); return; }
-  const err = await setLock(pw);
-  document.getElementById('lock-pw').value = '';
-  turn('Alfred', err ? 'I could not set it: ' + err : 'The lock is set. I will ask for it next time the shell opens.');
-  refreshLock();
-};
-document.getElementById('lock-remove').onclick = async () => {
-  const err = await setLock('');
-  turn('Alfred', err ? 'I could not remove it: ' + err : 'The lock is removed.');
-  refreshLock();
-};
-document.getElementById('lock-now').onclick = async () => {
-  await fetch('/api/logout', {method:'POST'}); location.reload();
-};
-document.getElementById('wp-file').addEventListener('change', async (e) => {
-  const file = e.target.files[0]; if (!file) return;
-  if (file.size > 15 * 1024 * 1024){ turn('Alfred', 'That image is rather large, sir — under 15MB, if you would.'); return; }
-  try {
-    const res = await fetch('/api/wallpaper', {
-      method: 'POST', headers: {'Content-Type': file.type}, body: file });
-    if (res.ok){ loadWallpaper(); turn('Alfred', 'The wallpaper is changed, sir.'); }
-    else { const d = await res.json(); turn('Alfred', 'I could not set it: ' + (d.error || 'unknown')); }
-  } catch (err){ turn('Alfred', 'The wallpaper did not take: ' + err.message); }
-});
-loadWallpaper();
-
-// Apps: folders on disk, listed live. Delete the folder, the button is gone
-// on the next refresh — that is the entire uninstall process.
-// Windowing: each app opens in its own window — drag by the titlebar,
-// resize from the corner, minimize to the dock, click to focus. Geometry is
-// remembered per app. Apps behave like apps; that is the whole point.
-const windows = {};           // app.id -> {el, app, minimized}
-let ztop = 40;
-function geomKey(id){ return 'micron.win.' + id; }
-function saveGeom(id, el){
-  try { localStorage.setItem(geomKey(id), JSON.stringify({
-    l: el.offsetLeft, t: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight })); } catch(e){}
-}
-function loadGeom(id){
-  try { return JSON.parse(localStorage.getItem(geomKey(id)) || 'null'); } catch(e){ return null; }
-}
-function focusWin(id){
-  for (const w of Object.values(windows)) w.el.classList.remove('focused');
-  const w = windows[id];
-  if (w){ w.el.classList.add('focused'); w.el.style.zIndex = ++ztop; }
-}
-
-// Alfred's window is built into the page, not an iframe app; it registers
-// with the same windowing so drag, minimize, focus, and the dock dot all
-// behave identically. Closing it leaves a clean desktop; he keeps running.
-function wireBuiltinWindow(el, id, dockBtn){
-  windows[id] = {el, app: {id, name: id}, minimized: false};
-  const g = loadGeom(id);
-  if (g){ el.style.left = g.l+'px'; el.style.top = g.t+'px';
-          el.style.width = g.w+'px'; el.style.height = g.h+'px'; }
-  el.querySelector('.wclose').onclick = () => {
-    saveGeom(id, el); el.style.display = 'none';
-    windows[id].minimized = true; renderDockState();
-  };
-  el.querySelector('.wmin').onclick = el.querySelector('.wclose').onclick;
-  el.addEventListener('mousedown', () => focusWin(id));
-  const bar = el.querySelector('.titlebar');
-  bar.addEventListener('mousedown', (e) => {
-    if (e.target.tagName === 'BUTTON') return;
-    const offX = e.clientX - el.offsetLeft, offY = e.clientY - el.offsetTop;
-    document.body.classList.add('dragging');
-    function move(ev){
-      el.style.left = Math.max(0, Math.min(innerWidth - 120, ev.clientX - offX)) + 'px';
-      el.style.top = Math.max(0, Math.min(innerHeight - 60, ev.clientY - offY)) + 'px';
-    }
-    function up(){
-      document.body.classList.remove('dragging');
-      removeEventListener('mousemove', move); removeEventListener('mouseup', up);
-      saveGeom(id, el);
-    }
-    addEventListener('mousemove', move); addEventListener('mouseup', up);
-  });
-  dockBtn.onclick = () => {
-    if (windows[id].minimized || el.style.display === 'none'){
-      el.style.display = 'flex'; windows[id].minimized = false;
-      focusWin(id); renderDockState();
-    } else if (el.classList.contains('focused')){
-      saveGeom(id, el); el.style.display = 'none';
-      windows[id].minimized = true; renderDockState();
-    } else { focusWin(id); }
-  };
-}
-// ---- first boot: the house introduces itself ----
-(async function(){
-  let done = false;
-  try { done = localStorage.getItem('micron.setup') === '1'; } catch(e){}
-  if (done) return;
-  let hasAssistant = false, aname = 'Your assistant';
-  try {
-    const st = await (await fetch('/api/status')).json();
-    hasAssistant = !!st.assistant;
-    aname = st.assistant_name || aname;
-  } catch(e){}
-  const w = document.getElementById('welcome');
-  if (hasAssistant){
-    const lbl = document.getElementById('w-name-label');
-    lbl.hidden = false;
-    lbl.textContent = aname + ' has his own name \u2014 this is about YOURS. '
-      + 'What should ' + aname + ' call you?';
-    document.getElementById('w-name').hidden = false;
-    document.getElementById('w-intro').textContent =
-      'Micron OS is awake for the first time. ' + aname + ', whom you '
-      + 'installed, knows nothing yet by design \u2014 he learns you from here on.';
-  }
-  w.hidden = false;
-  const step = (n) => {
-    for (const el of w.querySelectorAll('.w-step')) el.hidden = el.dataset.step != n;
-    const inp = w.querySelector('.w-step[data-step="'+n+'"] input');
-    if (inp) inp.focus();
-  };
-  const finish = () => {
-    try { localStorage.setItem('micron.setup','1'); } catch(e){}
-    w.hidden = true;
-  };
-  document.getElementById('w-next1').onclick = async () => {
-    const name = document.getElementById('w-name').value.trim();
-    if (name){
-      try { await fetch('/api/chat', {method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({message: 'Please call me ' + name + '. Remember that.'})});
-      } catch(e){}
-    }
-    step(2);
-  };
-  document.getElementById('w-skip1').onclick = () => step(2);
-  document.getElementById('w-next2').onclick = async () => {
-    const pass = document.getElementById('w-pass').value;
-    if (pass){
-      try { await fetch('/api/setlock', {method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({password: pass})});
-        document.getElementById('w-done-msg').textContent =
-          'Lock set. The house is yours. Alfred is in the bar below — so are '
-          + 'your apps. Wallpaper and the rest live in Settings.';
-      } catch(e){}
-    }
-    step(3);
-  };
-  document.getElementById('w-skip2').onclick = () => step(3);
-  document.getElementById('w-finish').onclick = finish;
-  step(1);
-})();
-
-// Assistant surfaces exist only when an assistant is installed.
-// Micron OS with none is simply an operating system.
-(async function(){
-  let hasAssistant = false;
-  try {
-    const st = await (await fetch('/api/status')).json();
-    hasAssistant = !!st.assistant;
-  } catch(e){}
-  const awin = document.getElementById('alfredwin');
-  const abtn = document.getElementById('tb-alfred');
-  // The built-in chat window was a UI standing in for one that isn't built.
-  // Honest instead: the assistant is a program you OPEN in a terminal. The
-  // bar entry launches him; a real UI comes later, deliberately.
-  awin.remove();
-  if (!hasAssistant){
-    abtn.remove();
-    return;
-  }
-  let aname = 'Assistant';
-  try {
-    const st2 = await (await fetch('/api/status')).json();
-    aname = st2.assistant_name || aname;
-  } catch(e){}
-  abtn.querySelector('span:last-child').textContent = aname;
-  abtn.title = 'Open ' + aname + ' in a terminal';
-  abtn.onclick = async () => {
-    try {
-      const r = await fetch('/api/assistant/open', {method:'POST'});
-      if (!r.ok){
-        const d = await r.json().catch(()=>({}));
-        alert(d.hint || d.error || (aname + ': open a terminal and run  python3 ~/Alfred/run_core.py'));
-      }
-    } catch(e){
-      alert(aname + ': open a terminal and run  python3 ~/Alfred/run_core.py');
-    }
-  };
-})();
-function openApp(app){
-  const existing = windows[app.id];
-  if (existing){
-    existing.minimized = false;
-    existing.el.classList.remove('minimized');
-    focusWin(app.id); renderDockState(); return;
-  }
-  const el = document.createElement('div');
-  el.className = 'appwindow';
-  const g = loadGeom(app.id);
-  const n = Object.keys(windows).length;
-  el.style.left = (g ? g.l : 90 + n * 36) + 'px';
-  el.style.top = (g ? g.t : 70 + n * 30) + 'px';
-  el.style.width = (g ? g.w : Math.min(920, innerWidth - 180)) + 'px';
-  el.style.height = (g ? g.h : Math.min(640, innerHeight - 160)) + 'px';
-  el.innerHTML =
-    '<div class="titlebar"><span class="t"></span>' +
-    '<span class="wbtns"><button class="wmin" title="Minimize">–</button>' +
-    '<button class="wclose" title="Close">✕</button></span></div>' +
-    '<iframe title="App"></iframe>';
-  el.querySelector('.t').textContent = app.name;
-  el.querySelector('iframe').src = app.url ? app.url : ('/apps/' + app.id + '/');
-  el.querySelector('.wclose').onclick = () => {
-    saveGeom(app.id, el); el.remove(); delete windows[app.id]; renderDockState();
-  };
-  el.querySelector('.wmin').onclick = () => {
-    saveGeom(app.id, el); windows[app.id].minimized = true;
-    el.classList.add('minimized'); renderDockState();
-  };
-  el.addEventListener('mousedown', () => focusWin(app.id));
-  // dragging by the titlebar; iframes go pointer-inert during the drag so
-  // the mouse is never swallowed mid-move
-  const bar = el.querySelector('.titlebar');
-  bar.addEventListener('mousedown', (e) => {
-    if (e.target.tagName === 'BUTTON') return;
-    const offX = e.clientX - el.offsetLeft, offY = e.clientY - el.offsetTop;
-    document.body.classList.add('dragging');
-    function move(ev){
-      el.style.left = Math.max(0, Math.min(innerWidth - 120, ev.clientX - offX)) + 'px';
-      el.style.top = Math.max(0, Math.min(innerHeight - 60, ev.clientY - offY)) + 'px';
-    }
-    function up(){
-      document.body.classList.remove('dragging');
-      removeEventListener('mousemove', move); removeEventListener('mouseup', up);
-      saveGeom(app.id, el);
-    }
-    addEventListener('mousemove', move); addEventListener('mouseup', up);
-  });
-  document.body.appendChild(el);
-  windows[app.id] = {el, app, minimized: false};
-  focusWin(app.id); renderDockState();
-}
-function renderDockState(){
-  const ab = document.getElementById('tb-alfred');
-  if (ab){
-  const aw = windows['alfred'];
-  const adot = ab.querySelector('.running');
-  if (aw && !aw.minimized && !adot){
-    const d = document.createElement('span'); d.className = 'running'; ab.appendChild(d);
-  }
-  if ((!aw || aw.minimized) && adot) adot.remove();
-  }
-  for (const b of document.querySelectorAll('.app-launch')){
-    const id = b.dataset.appid;
-    const dot = b.querySelector('.running');
-    const open = id && windows[id];
-    if (open && !dot){ const d = document.createElement('span'); d.className = 'running'; b.appendChild(d); }
-    if (!open && dot) dot.remove();
-  }
-}
-let HAS_ASSISTANT = false;
-async function loadApps(){
-  try {
-    try { HAS_ASSISTANT = !!(await (await fetch('/api/status')).json()).assistant; }
-    catch(e){ HAS_ASSISTANT = false; }
-    const res = await fetch('/api/apps');
-    const data = await res.json();
-    const box = document.getElementById('apps'); box.replaceChildren();
-    // Assistant apps (Mentor, Coach) are front-ends for the AI. Without one
-    // installed they are hidden entirely — never shown broken. True OS apps
-    // (Browser, Map) always appear. This is the honest taxonomy.
-    const apps = (data.apps || []).filter(a => !a.requires_assistant || HAS_ASSISTANT);
-    if (!apps.length){
-      box.innerHTML = '<div class="empty">No apps.</div>'; return;
-    }
-    for (const app of apps){
-      const b = document.createElement('button');
-      b.className = 'app-launch tb-app';
-      b.dataset.appid = app.id;
-      b.innerHTML = `<span class="glyph">${app.icon || '▣'}</span><span>${app.name}</span>`;
-      // external apps (the Browser) open the real program in a real
-      // window — which is inside Micron OS, because the OS is the machine.
-      b.onclick = () => {
-        if (app.launch === 'terminal'){
-          fetch('/api/terminal/open', {method:'POST'}).then(r => {
-            if (!r.ok) r.json().then(d => alert(d.hint || d.error || 'No terminal found'));
-          });
-        } else {
-          openApp(app);   // everything opens as a closeable window now
-        }
-      };
-      box.appendChild(b);
-    }
-    renderDockState();
-  } catch (e) {}
-}
-loadApps(); setInterval(loadApps, 20000);
-
-tick(); setInterval(tick, 20000);
-async function tbAlert(){
-  try {
-    const st = await (await fetch('/api/status')).json();
-    document.getElementById('tb-alert').hidden = !(st.pending_actions || []).length;
-  } catch(e){}
-}
-tbAlert(); setInterval(tbAlert, 7000);
-refresh(); setInterval(refresh, 5000);
-input.focus();
-</script>
+<script src="/shell/micron-app.js"></script>
+<script src="/shell/desktop.js"></script>
 </body>
 </html>

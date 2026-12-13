@@ -1,0 +1,6 @@
+{
+  "name": "Image Viewer",
+  "description": "View pictures from your folders.",
+  "multi_instance": true,
+  "keywords": ["photos", "pictures", "images"]
+}

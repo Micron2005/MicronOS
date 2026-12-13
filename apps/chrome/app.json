@@ -1,0 +1,18 @@
+{
+  "name": "Google Chrome",
+  "description": "Google's web browser. Preinstalled and removable, like any other app.",
+  "native": {
+    "exec": [
+      "google-chrome-stable",
+      "google-chrome"
+    ],
+    "install_hint": "Install it with: ./deploy/install-micronos.sh chrome",
+    "remove_hint": "sudo apt-get remove google-chrome-stable"
+  },
+  "keywords": [
+    "browser",
+    "web",
+    "internet",
+    "google"
+  ]
+}

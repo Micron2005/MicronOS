@@ -2,22 +2,18 @@
 # QUARANTINE ZONE (see OWNERSHIP.md, "The portability rule"): this file is
 # the ONLY place Micron OS may touch the base distro directly (apt, GNOME,
 # gdm). Swapping off Ubuntu = rewriting this file and nothing else.
-# Micron OS installer — the house goes on the machine; Alfred runs it.
-#   ./deploy/install-alfredos.sh core     (desktop: shell server at boot)
-#   ./deploy/install-alfredos.sh worker   (any other machine: hands at boot)
-#   ./deploy/install-alfredos.sh kiosk    (also: shell opens fullscreen at login)
+# Micron OS installer. Micron OS ships with no assistant; Alfred (or any
+# other) is a separate program you opt in to (see docs/ASSISTANT.md).
+#   ./deploy/install-micronos.sh core      shell server at boot, localhost only
+#   ./deploy/install-micronos.sh chrome    Google Chrome (removable)
+#   ./deploy/install-micronos.sh adblock   free system-wide ad and tracker blocker
+#   ./deploy/install-micronos.sh session   boot into Micron OS (cage)
+#   ./deploy/install-micronos.sh harden    firewall + automatic security updates
+#   ./deploy/install-micronos.sh kiosk [host] | device <host> | identity | splash | sudo
+# Run as your normal user, not with sudo in front: it asks for sudo itself.
 set -euo pipefail
 ROLE="${1:-core}"
 ME="$(whoami)"
-
-install_unit () {
-  sudo cp "deploy/alfred-$1.service" "/etc/systemd/system/alfred-$1@.service"
-  sudo systemctl daemon-reload
-  sudo systemctl enable "alfred-$1@${ME}.service"
-  # restart, not enable --now: a replaced unit must replace the PROCESS too
-  sudo systemctl restart "alfred-$1@${ME}.service"
-  echo "alfred-$1 running as ${ME}; logs: journalctl -u alfred-$1@${ME} -f"
-}
 
 case "$ROLE" in
   core)
@@ -29,16 +25,67 @@ case "$ROLE" in
     sudo systemctl disable --now "alfred-core@${ME}.service" 2>/dev/null || true
     sudo rm -f "/etc/systemd/system/alfred-core@.service"
     sudo systemctl daemon-reload
+    # Restart / shut down from the desktop without sudo: a polkit rule that
+    # allows exactly those two logind actions for this one account.
+    sed "s/MICRON_USER/${ME}/" deploy/micronos-power.rules \
+      | sudo tee /etc/polkit-1/rules.d/50-micronos-power.rules >/dev/null
+    sudo chmod 644 /etc/polkit-1/rules.d/50-micronos-power.rules
     sudo systemctl enable "micronos@${ME}.service"
     sudo systemctl restart "micronos@${ME}.service"
     echo "Micron OS running as ${ME}; logs: journalctl -u micronos@${ME} -f"
-    echo "Micron OS shell: http://localhost:8710"
-    if [ -d "$HOME/Alfred/alfred" ]; then
-      echo "Assistant detected at ~/Alfred: hosted in service."
-    else
-      echo "No assistant installed. Micron OS runs standalone."
-      echo "To add Alfred: git clone https://github.com/Micron2005/Alfred.git ~/Alfred && ~/Alfred/install.sh"
-    fi ;;
+    echo "Micron OS shell: http://127.0.0.1:8710 (this machine only)"
+    echo "No assistant is enabled; Micron OS runs standalone."
+    echo "To opt in to one later, see docs/ASSISTANT.md and configs/micron.toml." ;;
+  chrome)
+    # Google Chrome comes preinstalled but stays removable, like Edge on
+    # Windows. It comes from Google's own signed apt repository, so apt
+    # keeps it patched with the rest of the system.
+    # Remove it any time:  sudo apt-get remove google-chrome-stable
+    # UNTESTED in this pass (no Linux machine was available).
+    if command -v google-chrome-stable >/dev/null 2>&1; then
+      echo "Google Chrome is already installed."; exit 0
+    fi
+    if [ "$(dpkg --print-architecture)" != "amd64" ]; then
+      echo "Google Chrome for Linux is only built for amd64 (this is $(dpkg --print-architecture))."
+      echo "Chromium is the open-source alternative: sudo apt-get install chromium"
+      exit 1
+    fi
+    sudo apt-get install -y curl gpg
+    sudo install -d -m 0755 /etc/apt/keyrings
+    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
+      | sudo gpg --batch --yes --dearmor -o /etc/apt/keyrings/google-chrome.gpg
+    # Same file name the Chrome package manages itself, so it never ends up
+    # listed twice with conflicting keys.
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
+      | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
+    sudo apt-get update
+    sudo apt-get install -y google-chrome-stable
+    echo "Google Chrome installed. It appears in the Micron menu."
+    echo "Remove it with: sudo apt-get remove google-chrome-stable" ;;
+  adblock)
+    # Free, system-wide ad and tracker blocking (see micron_adblock.py), plus
+    # uBlock Origin Lite in Google Chrome. UNTESTED in this pass.
+    # Root runs only the root-owned copy installed here, never the repo file
+    # (which your own account can edit).
+    sudo install -d -m 0755 /usr/local/lib/micronos /var/lib/micronos /var/lib/micronos/adblock
+    sudo install -m 0644 -o root -g root micron_adblock.py /usr/local/lib/micronos/micron_adblock.py
+    sudo install -d -m 0755 -o "$ME" -g "$(id -gn)" /var/lib/micronos/adblock-request
+    for u in micronos-adblock.service micronos-adblock-apply.service micronos-adblock.path micronos-adblock.timer; do
+      sudo install -m 0644 "deploy/$u" "/etc/systemd/system/$u"
+    done
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now micronos-adblock.path micronos-adblock.timer
+    echo on > /var/lib/micronos/adblock-request/request     # first download now
+    sudo install -d -m 0755 /etc/opt/chrome/policies/managed
+    sudo install -m 0644 deploy/chrome-adblock-policy.json /etc/opt/chrome/policies/managed/micronos-adblock.json
+    sleep 20
+    python3 -I /usr/local/lib/micronos/micron_adblock.py status
+    echo "Ad blocker on. Turn it off or allow a site in Settings > Ad blocker."
+    echo "Chrome adds uBlock Origin Lite the next time it starts."
+    echo "Logs: journalctl -u micronos-adblock-apply -u micronos-adblock"
+    echo "Undo completely: Settings > Ad blocker off, then"
+    echo "  sudo systemctl disable --now micronos-adblock.path micronos-adblock.timer"
+    echo "  sudo rm /etc/opt/chrome/policies/managed/micronos-adblock.json" ;;
   worker)
     echo "Workers are the assistant's hands and install from HIS repository:"
     echo "  git clone https://github.com/Micron2005/Alfred.git ~/Alfred && ~/Alfred/install.sh worker"
@@ -49,7 +96,9 @@ case "$ROLE" in
     #         shell pointed at the core machine. One Alfred, many doors.
     CORE_HOST="${2:-localhost}"
     if [ "$ROLE" = "device" ]; then
-      install_unit worker
+      # The worker belongs to the assistant, not to Micron OS.
+      echo "If you use Alfred's worker, install it from Alfred's repository first:"
+      echo "  ~/Alfred/install.sh worker"
     fi
     SHELL_URL="http://${CORE_HOST}:8710/?device=$(hostname -s)"
     mkdir -p ~/.config/autostart
@@ -185,9 +234,26 @@ for i in $(seq 1 90); do
   sleep 1
 done
 export MOZ_ENABLE_WAYLAND=1
-exec cage -d -- firefox --kiosk http://localhost:8710
+# Apps opened from the menu start through the user's session manager
+# (systemd-run --user), so it needs to know which display to use.
+exec cage -d -- sh -c 'systemctl --user import-environment WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP 2>/dev/null; exec firefox --kiosk http://127.0.0.1:8710'
 SESH
     sudo chmod +x /usr/local/bin/micronos-session
+    # The kiosk browser IS the desktop: no developer tools (they would let
+    # someone at a locked screen peek behind the lock), no about:config, no
+    # other add-ons, no telemetry.
+    sudo install -d -m 0755 /etc/firefox/policies
+    sudo tee /etc/firefox/policies/policies.json > /dev/null << 'POL'
+{ "policies": {
+    "DisableDeveloperTools": true,
+    "BlockAboutConfig": true,
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "ExtensionSettings": { "*": { "installation_mode": "blocked" } },
+    "PasswordManagerEnabled": false
+} }
+POL
     sudo tee /usr/share/wayland-sessions/micronos.desktop > /dev/null << 'DESK'
 [Desktop Entry]
 Name=Micron OS
@@ -246,9 +312,15 @@ DESK
     ;;
 
   sudo)
-    # Scoped, passwordless sudo for exactly the two binaries the os.apply
-    # catalog uses. Deliberately NOT "NOPASSWD: ALL" — the catalog plus this
-    # scope is the whole blast radius of an approved change.
+    # SECURITY WARNING: passwordless apt-get and systemctl are equivalent to
+    # passwordless root (apt-get can run package scripts, systemctl can start
+    # any unit). Any program running as this user could take over the
+    # machine. Only Alfred's os.apply catalog uses this. Micron OS itself
+    # does not need it. Ask before installing it.
+    echo "WARNING: this gives ${ME} passwordless apt-get and systemctl, which is"
+    echo "effectively passwordless root for any program running as ${ME}."
+    read -r -p "Type YES to install it anyway: " ok
+    [ "$ok" = "YES" ] || { echo "Not installed."; exit 1; }
     echo "${ME} ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/systemctl" \
       | sudo tee /etc/sudoers.d/micronos-scoped >/dev/null
     sudo chmod 440 /etc/sudoers.d/micronos-scoped
@@ -264,12 +336,15 @@ DESK
     sudo ufw default allow outgoing
     # SSH only if you actually use it to reach this machine:
     # sudo ufw allow ssh
+    echo "Hardening kernel settings (deploy/sysctl-micronos.conf)..."
+    sudo install -m 0644 deploy/sysctl-micronos.conf /etc/sysctl.d/60-micronos.conf
+    sudo sysctl --system >/dev/null
     echo "Enabling automatic security updates..."
     sudo apt-get install -y unattended-upgrades >/dev/null 2>&1 || true
     sudo dpkg-reconfigure -f noninteractive unattended-upgrades || true
     echo
-    echo "Done. Alfred already binds to localhost by default, so nothing off"
-    echo "this machine can reach him unless you pass --host 0.0.0.0 AND open a"
-    echo "port above. The firewall + auto-updates are the real perimeter." ;;
-  *) echo "usage: $0 core|worker|kiosk [host]|device <host>|session|identity|splash|sudo|harden"; exit 1 ;;
+    echo "Done. The Micron OS server binds to 127.0.0.1, so nothing off this"
+    echo "machine can reach it unless you change --host AND open a port above."
+    echo "The firewall and automatic updates are the real perimeter." ;;
+  *) echo "usage: $0 core|chrome|adblock|session|harden|kiosk [host]|device <host>|identity|splash|sudo"; exit 1 ;;
 esac

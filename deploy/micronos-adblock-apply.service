@@ -1,0 +1,35 @@
+# Applies "on" / "off" from the desktop (Settings > Ad blocker). Started by
+# micronos-adblock.path when the request file changes. Reads only that file
+# and allow.txt, safely; see micron_adblock.py.
+[Unit]
+Description=Micron OS ad blocker: apply the desktop's on/off request
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/micronos/micron_adblock.py apply-request
+BindReadOnlyPaths=/var/lib/micronos/adblock-request
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/etc /var/lib/micronos/adblock
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0022

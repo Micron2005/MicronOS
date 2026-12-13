@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Stand-in for NetworkManager's nmcli: just the commands Micron OS uses."""
+import sys; sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from _state import load, save, log_argv, die
+log_argv()
+AIR = [  # what the radio hears: in-use is computed
+    {"ssid": "Home", "signal": 80, "sec": "WPA2", "psk": "home-pass-1"},
+    {"ssid": "Cafe: Guest", "signal": 60, "sec": "", "psk": None},
+    {"ssid": "Neighbour", "signal": 40, "sec": "WPA2 WPA3", "psk": "correct horse"},
+    {"ssid": "Neighbour", "signal": 55, "sec": "WPA2 WPA3", "psk": "correct horse"},
+    {"ssid": "", "signal": 30, "sec": "WPA2", "psk": "x"},
+]
+st = load("nm", {"radio": True, "active": "Home", "saved": {"Home": {"secure": True, "psk": "home-pass-1"}}})
+def esc(s): return s.replace("\\", "\\\\").replace(":", "\\:")
+a = sys.argv[1:]
+if a[:2] == ["--wait", "30"]: a = a[2:]
+t = a[:1] == ["-t"]
+if t: a = a[1:]
+if a[:1] == ["-f"]: fields, a = a[1], a[2:]
+if a == ["general"]:
+    print("enabled" if st["radio"] else "disabled")
+elif a == ["device"]:
+    state = "connected" if st["active"] else ("disconnected" if st["radio"] else "unavailable")
+    print("lo:loopback:connected (externally):lo")
+    print(f"wlan0:wifi:{state}:{esc(st['active'] or '')}")
+elif a == ["connection", "show"]:
+    for n in st["saved"]: print(f"{esc(n)}:802-11-wireless")
+elif a[:3] == ["device", "wifi", "list"]:
+    if not st["radio"]: sys.exit(0)
+    for n in AIR:
+        use = "*" if n["ssid"] == st["active"] else " "
+        print(f"{use}:{esc(n['ssid'])}:{n['signal']}:{esc(n['sec'] or '--')}")
+elif a[:2] == ["radio", "wifi"]:
+    st["radio"] = a[2] == "on"
+    if not st["radio"]: st["active"] = None
+    save("nm", st)
+elif a[:2] == ["connection", "add"]:
+    kv = dict(zip(a[2::2], a[3::2]))
+    name = kv["con-name"]
+    if name in st["saved"]: die(f"Error: connection '{name}' exists")
+    st["saved"][name] = {"secure": "wifi-sec.key-mgmt" in kv, "psk": None}
+    save("nm", st); print(f"Connection '{name}' successfully added.")
+elif a[:3] == ["connection", "up", "id"]:
+    name = a[3]
+    if name not in st["saved"]: die(f"Error: unknown connection '{name}'.")
+    c = st["saved"][name]
+    air = [n for n in AIR if n["ssid"] == name]
+    if not air: die("Error: Connection activation failed: No network with SSID found.")
+    given = None
+    if a[4:6] == ["passwd-file", "/dev/stdin"]:
+        for line in sys.stdin.read().splitlines():
+            k, _, v = line.partition(":")
+            if k == "802-11-wireless-security.psk": given = v
+    psk = given if given is not None else c["psk"]
+    if c["secure"] and psk != air[0]["psk"]:
+        die("Error: Connection activation failed: Secrets were required, but not provided.", 4)
+    if given is not None: c["psk"] = given   # system-owned secret: NM keeps it
+    st["active"] = name; save("nm", st)
+    print("Connection successfully activated")
+elif a[:3] == ["connection", "delete", "id"]:
+    name = a[3]
+    if name not in st["saved"]: die(f"Error: unknown connection '{name}'.", 10)
+    del st["saved"][name]
+    if st["active"] == name: st["active"] = None
+    save("nm", st)
+elif a[:2] == ["device", "disconnect"]:
+    st["active"] = None; save("nm", st)
+else:
+    die("nmcli: unsupported: " + " ".join(a), 2)

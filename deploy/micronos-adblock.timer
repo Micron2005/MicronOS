@@ -1,0 +1,10 @@
+[Unit]
+Description=Micron OS ad blocker: weekly blocklist refresh
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+// Micron OS: let the owner restart and shut down from the desktop WITHOUT
+// sudo. This allows exactly these logind actions for exactly one account;
+// it replaces the old passwordless "sudo systemctl", which was effectively
+// root. Installed by the core role as
+// /etc/polkit-1/rules.d/50-micronos-power.rules with MICRON_USER filled in.
+polkit.addRule(function (action, subject) {
+    var allowed = ["org.freedesktop.login1.power-off",
+                   "org.freedesktop.login1.reboot",
+                   "org.freedesktop.login1.power-off-multiple-sessions",
+                   "org.freedesktop.login1.reboot-multiple-sessions"];
+    if (allowed.indexOf(action.id) >= 0 && subject.user == "MICRON_USER") {
+        return polkit.Result.YES;
+    }
+});

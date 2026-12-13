@@ -1,0 +1,6 @@
+{
+  "name": "Settings",
+  "description": "Appearance, taskbar, apps, lock, sound and about this machine.",
+  "system": true,
+  "keywords": ["preferences", "control panel", "theme", "uninstall", "password"]
+}

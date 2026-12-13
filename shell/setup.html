@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Welcome to Micron OS</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body{background:#17191c;color:#e8e5de;font:15px 'Segoe UI',system-ui,-apple-system,sans-serif;
+       min-height:100vh;margin:0;display:flex;align-items:center;justify-content:center}
+  .box{border:1px solid #3d434a;background:#1d2024;border-radius:5px;padding:34px 36px;width:380px}
+  h1{font:600 14px 'Segoe UI',system-ui,sans-serif;letter-spacing:.5em;text-transform:uppercase;color:#c2a46a;margin:0 0 6px;text-align:center}
+  h2{font:400 21px 'Segoe UI',system-ui,sans-serif;margin:0 0 14px;text-align:center}
+  p{color:#a29e94;font-size:13.5px;line-height:1.5;margin:0 0 18px}
+  label{display:block;font-size:12.5px;color:#a29e94;margin:0 0 5px;letter-spacing:.02em}
+  input,select{width:100%;box-sizing:border-box;background:#17191c;border:1px solid #3d434a;color:#e8e5de;padding:10px 11px;
+        border-radius:3px;font-size:15px;margin-bottom:6px;font-family:inherit}
+  input:focus,select:focus{outline:none;border-color:#c2a46a}
+  .hint{font-size:12px;color:#75716a;min-height:16px;margin-bottom:12px}
+  .hint.ok{color:#8fa883}
+  button{width:100%;background:#c2a46a;border:1px solid #c2a46a;color:#17150f;padding:11px;margin-top:8px;
+         font:600 13px 'Segoe UI',system-ui,sans-serif;letter-spacing:.06em;border-radius:3px;cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  button:not(:disabled):hover{filter:brightness(1.08)}
+  .err{color:#d07a6c;font-size:13px;min-height:18px;margin-top:10px;text-align:center}
+</style></head><body>
+<form class="box" id="f" autocomplete="off" novalidate>
+  <h1>Micron</h1>
+  <h2>Welcome to Micron OS</h2>
+  <p>Create the password that protects this computer. You'll use it to unlock
+     the screen. There's no online account and no reset from outside, so keep it
+     somewhere safe.</p>
+  <label for="p1">Password</label>
+  <input id="p1" type="password" autofocus aria-describedby="h1">
+  <div class="hint" id="h1">At least 8 characters. A short sentence is easy to remember.</div>
+  <label for="p2">Type it again</label>
+  <input id="p2" type="password" aria-describedby="h2">
+  <div class="hint" id="h2"></div>
+  <label for="al">Lock the screen when I'm away for</label>
+  <select id="al">
+    <option value="1">1 minute</option><option value="5">5 minutes</option>
+    <option value="10" selected>10 minutes</option><option value="15">15 minutes</option>
+    <option value="30">30 minutes</option><option value="60">1 hour</option>
+    <option value="0">Never (lock it myself)</option>
+  </select>
+  <button id="go" type="submit" disabled>Start Micron OS</button>
+  <div class="err" id="e" role="alert"></div>
+</form>
+<script src="/shell/setup.js"></script></body></html>

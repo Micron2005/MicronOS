@@ -1,0 +1,4 @@
+- M3 x 8 mm screws (20)
+- 0.96" OLED, I2C
+- 2 mm acrylic sheet
+- heat-set inserts

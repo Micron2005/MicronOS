@@ -1,0 +1,9 @@
+[Unit]
+Description=Micron OS ad blocker: watch for on/off requests from the desktop
+
+[Path]
+PathChanged=/var/lib/micronos/adblock-request/request
+Unit=micronos-adblock-apply.service
+
+[Install]
+WantedBy=multi-user.target
